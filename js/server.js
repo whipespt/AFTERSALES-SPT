@@ -58,6 +58,12 @@ var SCHEMA = {
   ],
   ARBayar: [['id', 'ID', 's'], ['ar_id', 'ID Invoice', 's'], ['tgl', 'Tgl Bayar', 'd'], ['jumlah', 'Jumlah', 'n'], ['ket', 'Keterangan', 's'], ['oleh', 'Dicatat Oleh', 's'], ['dibuat', 'Dibuat Pada', 's']],
   GrupPIC: [['id', 'ID', 's'], ['grup', 'Grup', 'u'], ['pic', 'PIC', 's'], ['updated_by', 'Diubah Oleh', 's'], ['updated_at', 'Diubah Pada', 's']],
+  PKPS: [
+    ['id', 'ID', 's'], ['customer_id', 'ID Customer', 's'], ['customer', 'Nama Customer (BP Name)', 's'],
+    ['tgl_mulai', 'Tgl Mulai PKPS', 'd'], ['jatuh_tempo', 'Jatuh Tempo PKPS', 'd'], ['diskon', 'Diskon (%)', 'n'], ['skema', 'Skema / Kontrak Harga', 's'],
+    ['catatan', 'Catatan', 's'], ['riwayat', 'Riwayat Periode', 's'],
+    ['dibuat_oleh', 'Dibuat Oleh', 's'], ['dibuat', 'Dibuat Pada', 's'], ['diubah_oleh', 'Diubah Oleh', 's'], ['diubah', 'Diubah Pada', 's']
+  ],
   Log: [['waktu', 'Waktu', 's'], ['user', 'User', 's'], ['aksi', 'Aksi', 's'], ['detail', 'Detail', 's']]
 };
 
@@ -98,7 +104,12 @@ var HANDLERS = {
   payAR: { admin: true, fn: function (p, u) { return payAR_(p, u); } },
   deletePay: { admin: true, fn: function (p, u) { return deletePay_(p, u); } },
   previewAR: { admin: true, fn: function (p, u) { return applyARReport_(p.rows, String(p.asof || ''), u, true); } },
-  importAR: { admin: true, fn: function (p, u) { return applyARReport_(p.rows, String(p.asof || ''), u, false); } }
+  importAR: { admin: true, fn: function (p, u) { return applyARReport_(p.rows, String(p.asof || ''), u, false); } },
+  listPKPS: { fn: function (p) { return listPKPS_(num_(p.year) || new Date().getFullYear()); } },
+  savePKPS: { admin: true, fn: function (p, u) { return savePKPS_(p, u); } },
+  deletePKPS: { admin: true, fn: function (p, u) { return deletePKPS_(p, u); } },
+  previewPKPSImport: { admin: true, ro: true, fn: function (p) { return planPKPSImport_(p.rows); } },
+  applyPKPSImport: { admin: true, fn: function (p, u) { return applyPKPSImport_(p, u); } }
 };
 
 /* ============================================================
@@ -297,6 +308,8 @@ function renameCustRefs_(old, baru) {
   upd('Quotation', function (q) { return custKey_(q.customer) === k; });
   upd('FollowUp', function (f) { return f.customer_id === old.id; });
   upd('AR', function (a) { return a.customer_id === old.id; });
+  var ak = arKey_(old.nama);
+  if (!pkpsMissing_()) upd('PKPS', function (r) { return r.customer_id === old.id || (!r.customer_id && arKey_(r.customer) === ak); });
   return n;
 }
 
@@ -309,9 +322,10 @@ function deleteCustomer_(p, user) {
     var nQ = readAll_('Quotation').filter(function (q) { return custKey_(q.customer) === k; }).length;
     var nF = readAll_('FollowUp').filter(function (f) { return f.customer_id === c.id; }).length;
     var nA = readAR_().filter(function (a) { return a.customer_id === c.id; }).length;
-    if (nQ || nF || nA) {
+    var ak = arKey_(c.nama), nP = readPKPS_().filter(function (r) { return r.customer_id === c.id || (!r.customer_id && arKey_(r.customer) === ak); }).length;
+    if (nQ || nF || nA || nP) {
       var ada = [];
-      if (nQ) ada.push(nQ + ' quotation'); if (nA) ada.push(nA + ' invoice AR'); if (nF) ada.push(nF + ' follow up');
+      if (nQ) ada.push(nQ + ' quotation'); if (nA) ada.push(nA + ' invoice AR'); if (nF) ada.push(nF + ' follow up'); if (nP) ada.push('data PKPS');
       throw new Error('Customer "' + c.nama + '" tidak bisa dihapus karena masih punya ' + ada.join(', ') + '. Ubah aktivitasnya menjadi "Tidak Aktif" bila customer ini sudah tidak dipakai.');
     }
     return deleteById_('Customer', c.id, user);
@@ -788,6 +802,7 @@ function buildBackup_(user, incLog) {
   var data = {}, jumlah = {}, skema = {};
   Object.keys(SCHEMA).forEach(function (n) {
     if (n === 'Log' && !incLog) return;
+    if (n === 'PKPS' && pkpsMissing_()) return; // tabel belum dibuat: jangan ikut dibackup sebagai daftar kosong
     var rows = [];
     try { rows = readAll_(n); } catch (e) { rows = []; } // tab belum dibuat = kosong
     data[n] = rows.map(function (r) { var o = {}; Object.keys(r).forEach(function (k) { if (k !== '_row') o[k] = r[k]; }); return o; });
@@ -850,6 +865,7 @@ function customers_(year) {
     var k = r.customer_id || 'K:' + arKey_(r.customer), o = arBy[k] || (arBy[k] = { sisa: 0, telat: 0, n: 0, maxTelat: 0 });
     o.n++; o.sisa += r.sisa; if (r.telat > 0) { o.telat += r.sisa; if (r.telat > o.maxTelat) o.maxTelat = r.telat; }
   });
+  var pkBy = pkpsIndex_();
   var cy = new Date().getFullYear(), maxY = Math.max(2026, year, cy), years = [];
   for (var y = 2023; y <= maxY; y++) years.push(y);
   return {
@@ -876,10 +892,179 @@ function customers_(year) {
         hist: { inv_2023: c.inv_2023, inv_2024: c.inv_2024, inv_2025: c.inv_2025, inv_2026: c.inv_2026 },
         inv: inv, status: st, growth: year > 2023 && inv[2023] > 0 ? (cur - inv[2023]) / inv[2023] : null,
         late: 0, nq: q.nq, vq: q.vq, open: q.open,
-        piutang: arBy[c.id] || arBy['K:' + arKey_(c.nama)] || { sisa: 0, telat: 0, n: 0, maxTelat: 0 }
+        piutang: arBy[c.id] || arBy['K:' + arKey_(c.nama)] || { sisa: 0, telat: 0, n: 0, maxTelat: 0 },
+        pkps: pkBy[c.id] || pkBy['K:' + arKey_(c.nama)] || null
       };
     })
   };
+}
+
+/* ============================================================
+ * PKPS — perjanjian diskon / harga khusus per customer
+ * Status dihitung otomatis dari jatuh tempo dibanding hari ini (tidak disimpan):
+ *   AKTIF  = jatuh tempo masih > PKPS_WARN_DAYS hari lagi
+ *   SEGERA = jatuh tempo dalam 0..PKPS_WARN_DAYS hari
+ *   HABIS  = sudah lewat jatuh tempo -> perlu diperbarui
+ *   NONE   = tidak ada PKPS (tanggal kosong)
+ * Terhubung ke Customer lewat customer_id; bila kosong lewat nama (arKey_, abaikan PT/CV/tanda baca).
+ * ============================================================ */
+var PKPS_WARN_DAYS = 60, PKPS_IMPORT_MAX = 1000;
+function pkpsMissing_() { return typeof tableMissing_ === 'function' && tableMissing_('PKPS'); }
+function readPKPS_() { if (pkpsMissing_() || (typeof DB_ !== 'undefined' && !DB_.PKPS)) return []; try { return readAll_('PKPS'); } catch (e) { return []; } }
+function pkpsReady_() {
+  if (pkpsMissing_()) throw new Error('Tabel PKPS belum dibuat di database. Admin perlu menjalankan berkas supabase/pkps.sql sekali di Supabase → SQL Editor, lalu muat ulang halaman.');
+}
+function pkpsStatus_(r, today) {
+  if (!r.jatuh_tempo) return { status: 'NONE', sisa: null };
+  var s = Math.round(dayNum_(r.jatuh_tempo) - dayNum_(today));
+  return { status: s < 0 ? 'HABIS' : s <= PKPS_WARN_DAYS ? 'SEGERA' : 'AKTIF', sisa: s };
+}
+/** Ringkasan PKPS per customer (kunci: ID customer dan 'K:' + nama) untuk halaman Customer & form Quotation. */
+function pkpsIndex_() {
+  var t = today_(), m = {};
+  readPKPS_().forEach(function (r) {
+    var st = pkpsStatus_(r, t), o = { status: st.status, sisa_hari: st.sisa, diskon: r.diskon, skema: r.skema, tgl_mulai: r.tgl_mulai, jatuh_tempo: r.jatuh_tempo };
+    if (r.customer_id) m[r.customer_id] = o;
+    m['K:' + arKey_(r.customer)] = m['K:' + arKey_(r.customer)] || o;
+  });
+  return m;
+}
+function validTgl_(s) { if (!s) return true; if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; var d = new Date(s + 'T00:00:00Z'); return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s; }
+
+/** Validasi & rapikan input satu PKPS (dari form atau impor). */
+function pkpsRec_(p) {
+  var nama = String(p.customer == null ? '' : p.customer).replace(/\s+/g, ' ').trim();
+  if (!nama) throw new Error('Nama customer wajib diisi.');
+  if (nama.length > 120) throw new Error('Nama customer maksimal 120 karakter.');
+  var mulai = String(p.tgl_mulai || '').trim(), jt = String(p.jatuh_tempo || '').trim();
+  if (!validTgl_(mulai)) throw new Error('Tanggal mulai tidak valid.');
+  if (!validTgl_(jt)) throw new Error('Tanggal jatuh tempo tidak valid.');
+  if (mulai && !jt) throw new Error('Isi tanggal jatuh tempo PKPS.');
+  if (jt && !mulai) throw new Error('Isi tanggal mulai PKPS.');
+  if (mulai && jt && jt <= mulai) throw new Error('Jatuh tempo harus setelah tanggal mulai.');
+  var dk = Number(p.diskon || 0);
+  if (isNaN(dk) || dk < 0 || dk > 100) throw new Error('Diskon harus antara 0 dan 100%.');
+  var skema = String(p.skema == null ? '' : p.skema).replace(/\s+/g, ' ').trim(), cat = String(p.catatan == null ? '' : p.catatan).trim();
+  if (skema.length > 120) throw new Error('Skema / kontrak harga maksimal 120 karakter.');
+  if (cat.length > 1000) throw new Error('Catatan maksimal 1000 karakter.');
+  return { customer: nama, tgl_mulai: mulai, jatuh_tempo: jt, diskon: r2_(dk), skema: skema, catatan: cat };
+}
+function pkpsPeriode_(r) { return (r.tgl_mulai || '?') + ' s.d. ' + (r.jatuh_tempo || '?') + (r.diskon ? ' · diskon ' + r.diskon + '%' : '') + (r.skema ? ' · ' + r.skema : ''); }
+function pkpsAddRiwayat_(old, ket, user) {
+  if (!old.jatuh_tempo && !old.tgl_mulai) return old.riwayat || '';
+  var line = pkpsPeriode_(old) + ' — ' + ket + ' ' + today_() + ' oleh ' + (user && user.email || '-');
+  return (line + (old.riwayat ? '\n' + old.riwayat : '')).slice(0, 4000);
+}
+
+function listPKPS_(year) {
+  var today = today_(), cs = customers_(year), byId = {};
+  cs.list.forEach(function (c) { byId[c.id] = c; });
+  var rows = readPKPS_().map(function (r) {
+    var o = {}; Object.keys(r).forEach(function (k) { if (k !== '_row') o[k] = r[k]; });
+    var st = pkpsStatus_(r, today), c = (r.customer_id && byId[r.customer_id]) || arFindCustomer_(r.customer, cs.list);
+    o.status = st.status; o.sisa_hari = st.sisa;
+    o.cust = c ? { id: c.id, nama: c.nama, grup: c.grup, aktivitas: c.aktivitas, inv: c.inv, piutang: c.piutang } : null;
+    return o;
+  });
+  return {
+    today: today, warnDays: PKPS_WARN_DAYS, missing: pkpsMissing_(), years: cs.years, rows: rows,
+    custs: cs.list.map(function (c) { return { id: c.id, nama: c.nama, grup: c.grup }; })
+  };
+}
+
+function savePKPS_(p, user) {
+  return withLock_(function () {
+    pkpsReady_();
+    var rec = pkpsRec_(p), all = readPKPS_(), k = arKey_(rec.customer);
+    var dup = all.filter(function (x) { return arKey_(x.customer) === k && x.id !== p.id; })[0];
+    if (dup) throw new Error('PKPS untuk "' + dup.customer + '" sudah ada. Gunakan tombol Ubah atau Perpanjang pada data tersebut.');
+    var c = arFindCustomer_(rec.customer, readAll_('Customer'));
+    rec.customer_id = c ? c.id : '';
+    rec.diubah_oleh = user.email; rec.diubah = now_();
+    if (p.id) {
+      var old = all.filter(function (x) { return x.id === p.id; })[0];
+      if (!old) throw new Error('Data PKPS tidak ditemukan (mungkin sudah dihapus).');
+      rec.id = old.id; rec.dibuat_oleh = old.dibuat_oleh; rec.dibuat = old.dibuat;
+      var periodeBerubah = old.tgl_mulai !== rec.tgl_mulai || old.jatuh_tempo !== rec.jatuh_tempo;
+      rec.riwayat = p.renew && periodeBerubah ? pkpsAddRiwayat_(old, 'diperpanjang', user) : old.riwayat;
+      if (p.renew && !periodeBerubah) throw new Error('Periode baru sama dengan periode lama. Ubah tanggal mulai / jatuh tempo.');
+      updateRow_('PKPS', old._row, rec);
+      log_(user, p.renew ? 'PERPANJANG PKPS' : 'UBAH PKPS', rec.customer + ' | ' + pkpsPeriode_(rec));
+    } else {
+      rec.id = newId_('K'); rec.riwayat = ''; rec.dibuat_oleh = user.email; rec.dibuat = now_();
+      appendRow_('PKPS', rec);
+      log_(user, 'TAMBAH PKPS', rec.customer + ' | ' + pkpsPeriode_(rec));
+    }
+    rec.terhubung = !!c;
+    return rec;
+  });
+}
+
+function deletePKPS_(p, user) {
+  return withLock_(function () { pkpsReady_(); return deleteById_('PKPS', String(p.id || ''), user); });
+}
+
+/** Impor daftar PKPS (tempel dari Excel). Aturan aman:
+ *  - customer belum ada di daftar PKPS  -> ditambahkan
+ *  - sudah ada & isi sama               -> dilewati
+ *  - sudah ada & isi berbeda            -> diperbarui (sel kosong di file TIDAK menghapus isi yang sudah ada)
+ *  - jatuh tempo di file lebih lama dari di aplikasi -> tidak diubah (data aplikasi lebih baru)
+ *  Status di file diabaikan: status selalu dihitung dari jatuh tempo. */
+function planPKPSImport_(rows) {
+  pkpsReady_();
+  if (!Array.isArray(rows) || !rows.length) throw new Error('Tidak ada baris yang dikirim.');
+  if (rows.length > PKPS_IMPORT_MAX) throw new Error('Maksimal ' + PKPS_IMPORT_MAX + ' baris per impor.');
+  var ada = {}; readPKPS_().forEach(function (r) { ada[arKey_(r.customer)] = r; });
+  var custs = readAll_('Customer'), seen = {};
+  var out = { n: rows.length, baru: [], ubah: [], sama: 0, lama: [], gagal: [], dobelFile: [], tanpaCustomer: [] };
+  rows.forEach(function (raw, i) {
+    var baris = raw && raw.baris ? raw.baris : i + 2, f;
+    try { f = pkpsRec_(raw || {}); } catch (e) { out.gagal.push({ baris: baris, customer: raw && raw.customer || '', alasan: e.message }); return; }
+    var k = arKey_(f.customer);
+    if (seen[k]) { out.dobelFile.push(f.customer); return; }
+    seen[k] = 1;
+    var old = ada[k];
+    if (!old) {
+      var c = arFindCustomer_(f.customer, custs);
+      f.customer_id = c ? c.id : '';
+      if (!c) out.tanpaCustomer.push(f.customer);
+      out.baru.push(f); return;
+    }
+    if (f.jatuh_tempo && old.jatuh_tempo && f.jatuh_tempo < old.jatuh_tempo) { out.lama.push({ customer: old.customer, file: f.jatuh_tempo, ada: old.jatuh_tempo }); return; }
+    var m = { tgl_mulai: old.tgl_mulai, jatuh_tempo: old.jatuh_tempo, diskon: old.diskon, skema: old.skema };
+    if (f.jatuh_tempo) { m.tgl_mulai = f.tgl_mulai; m.jatuh_tempo = f.jatuh_tempo; }
+    if (f.diskon) m.diskon = f.diskon;
+    if (f.skema) m.skema = f.skema;
+    var beda = [];
+    if (m.tgl_mulai !== old.tgl_mulai || m.jatuh_tempo !== old.jatuh_tempo) beda.push('periode ' + (old.tgl_mulai || '–') + ' s.d. ' + (old.jatuh_tempo || '–') + ' → ' + m.tgl_mulai + ' s.d. ' + m.jatuh_tempo);
+    if (m.diskon !== old.diskon) beda.push('diskon ' + (old.diskon || 0) + '% → ' + m.diskon + '%');
+    if (m.skema !== old.skema) beda.push('skema "' + (old.skema || '–') + '" → "' + m.skema + '"');
+    if (!beda.length) { out.sama++; return; }
+    if (m.tgl_mulai && m.jatuh_tempo && m.jatuh_tempo <= m.tgl_mulai) { out.gagal.push({ baris: baris, customer: f.customer, alasan: 'Jatuh tempo harus setelah tanggal mulai.' }); return; }
+    out.ubah.push({ id: old.id, customer: old.customer, beda: beda, baru: m });
+  });
+  return out;
+}
+
+function applyPKPSImport_(p, user) {
+  return withLock_(function () {
+    var plan = planPKPSImport_(p.rows), now = now_();
+    plan.baru.forEach(function (f) {
+      appendRow_('PKPS', { id: newId_('K'), customer_id: f.customer_id, customer: f.customer, tgl_mulai: f.tgl_mulai, jatuh_tempo: f.jatuh_tempo, diskon: f.diskon, skema: f.skema, catatan: f.catatan,
+        riwayat: '', dibuat_oleh: user.email, dibuat: now, diubah_oleh: user.email, diubah: now });
+    });
+    var byId = {}; readPKPS_().forEach(function (r) { byId[r.id] = r; });
+    plan.ubah.forEach(function (u) {
+      var old = byId[u.id]; if (!old) return;
+      var r = {}; Object.keys(old).forEach(function (k) { if (k !== '_row') r[k] = old[k]; });
+      Object.keys(u.baru).forEach(function (k) { r[k] = u.baru[k]; });
+      if (r.tgl_mulai !== old.tgl_mulai || r.jatuh_tempo !== old.jatuh_tempo) r.riwayat = pkpsAddRiwayat_(old, 'diganti lewat impor', user);
+      r.diubah_oleh = user.email; r.diubah = now;
+      updateRow_('PKPS', old._row, r);
+    });
+    if (plan.baru.length || plan.ubah.length) log_(user, 'IMPOR PKPS', plan.baru.length + ' baru, ' + plan.ubah.length + ' diperbarui, ' + plan.sama + ' sama');
+    return { baru: plan.baru.length, ubah: plan.ubah.length, sama: plan.sama };
+  });
 }
 
 /* ============================================================

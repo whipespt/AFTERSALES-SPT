@@ -2,7 +2,7 @@
   'use strict';
 
   /* ---------- state & helpers ---------- */
-  var S = { user: null, meta: null, year: 0, month: 0, page: 'dashboard', quotes: [], qf: { status: 'ALL', month: 0, text: '' }, repMonth: 0, charts: [], rt: 0, cust: null, fu: null, fq: { akt: 'ALL', tahap: '', grup: '', text: '', sort: 'grup', dir: 1 }, gq: { sort: '', dir: 1 }, ar: null, af: { st: 'OPEN', kat: '', cust: '', text: '', sort: 'telat', dir: 1 }, ag: { sort: '', dir: 1 }, cf: { akt: 'ALL', grup: '', text: '', sort: 'inv', dir: 1, st: '', base: 0 }, gs: { sort: '', dir: 1 } };
+  var S = { user: null, meta: null, year: 0, month: 0, page: 'dashboard', quotes: [], qf: { status: 'ALL', month: 0, text: '' }, repMonth: 0, charts: [], rt: 0, cust: null, fu: null, fq: { akt: 'ALL', tahap: '', grup: '', text: '', sort: 'grup', dir: 1 }, gq: { sort: '', dir: 1 }, ar: null, af: { st: 'OPEN', kat: '', cust: '', text: '', sort: 'telat', dir: 1 }, ag: { sort: '', dir: 1 }, cf: { akt: 'ALL', grup: '', text: '', sort: 'inv', dir: 1, st: '', base: 0 }, gs: { sort: '', dir: 1 }, pk: null, pkf: { st: 'ALL', grup: '', disk: '', text: '', sort: 'status', dir: 1 } };
   var SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
   var STATUS_LABEL = { 'QUOTATION': 'Quotation', 'PO': 'PO', 'TERJUAL': 'Invoice', 'CARRY OVER': 'Carry Over', 'BATAL': 'Batal' };
   var STATUS_CLS = { 'QUOTATION': 'QUOTATION', 'PO': 'PO', 'TERJUAL': 'TERJUAL', 'CARRY OVER': 'CARRY', 'BATAL': 'BATAL' };
@@ -133,7 +133,7 @@
       return call('init').then(function (meta) {
         S.meta = meta; S.user = { role: pr.role, nama: pr.nama, email: pr.email };
         S.year = meta.currentYear; S.month = meta.currentMonth; S.repMonth = meta.currentMonth; S.page = 'dashboard'; S.setTab = 'target';
-        S.quotes = []; S.cust = null; S.fu = null; S.ar = null; S.pf = 0;
+        S.quotes = []; S.cust = null; S.fu = null; S.ar = null; S.pk = null; S.pf = 0;
         show('app');
         var ys = $('#yearSel');
         ys.innerHTML = meta.years.map(function (y) { return '<option value="' + y + '"' + (y === S.year ? ' selected' : '') + '>' + y + '</option>'; }).join('');
@@ -142,7 +142,7 @@
           ys.addEventListener('change', function () { S.year = +ys.value; S.month = S.year === S.meta.currentYear ? S.meta.currentMonth : 12; S.repMonth = S.month; render(); });
           $('#btnAuth').addEventListener('click', function () { doLogout(); });
           $('#btnPwd').addEventListener('click', function () { newPasswordModal(false); });
-          $('#btnRefresh').addEventListener('click', function () { var b = this; b.disabled = true; Cloud.refresh().then(function () { S.quotes = []; S.cust = null; S.fu = null; S.ar = null; toast('Data dimuat ulang.'); render(); }).catch(function (e) { toast(e.message, true); }).then(function () { b.disabled = false; }); });
+          $('#btnRefresh').addEventListener('click', function () { var b = this; b.disabled = true; Cloud.refresh().then(function () { S.quotes = []; S.cust = null; S.fu = null; S.ar = null; S.pk = null; toast('Data dimuat ulang.'); render(); }).catch(function (e) { toast(e.message, true); }).then(function () { b.disabled = false; }); });
           $('#tabs').addEventListener('click', function (e) { var b = e.target.closest('[data-page]'); if (!b) return; S.page = b.dataset.page; buildTabs(); render(); });
           document.addEventListener('click', openBukti);
         }
@@ -186,7 +186,7 @@
   }
 
   function pages() {
-    var p = [['dashboard', 'Dashboard'], ['target', 'Target & Pencapaian'], ['quotation', 'Quotation'], ['customer', 'Customer'], ['crm', 'CRM Follow Up'], ['ar', 'AR Invoice'], ['laporan', 'Laporan Bulanan']];
+    var p = [['dashboard', 'Dashboard'], ['target', 'Target & Pencapaian'], ['quotation', 'Quotation'], ['customer', 'Customer'], ['pkps', 'PKPS'], ['crm', 'CRM Follow Up'], ['ar', 'AR Invoice'], ['laporan', 'Laporan Bulanan']];
     if (canEdit()) p.push(['dataawal', 'Data Awal']);
     if (canPlan()) p.push(['pengaturan', isAdmin() ? 'Pengaturan' : 'Target']);
     return p;
@@ -199,7 +199,7 @@
     killCharts();
     var token = ++S.rt, v = $('#view');
     v.innerHTML = '<div class="empty"><div class="spinner" style="margin:0 auto 10px"></div>Memuat…</div>';
-    var fn = { dashboard: pDashboard, target: pTarget, quotation: pQuotation, customer: pCustomer, crm: pCrm, ar: pAR, laporan: pLaporan, dataawal: pDataAwal, pengaturan: pSettings, backup: pBackup }[S.page];
+    var fn = { dashboard: pDashboard, target: pTarget, quotation: pQuotation, customer: pCustomer, pkps: pPKPS, crm: pCrm, ar: pAR, laporan: pLaporan, dataawal: pDataAwal, pengaturan: pSettings, backup: pBackup }[S.page];
     fn(token).then(prefetch).catch(function (e) { if (token === S.rt) v.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; });
   }
   function stale(token) { return token !== S.rt; }
@@ -533,7 +533,7 @@
     if (rec && rec.kategori === 'SERVICE') rec = Object.assign({}, rec, { kategori: 'PTS' }); // data lama
     rec = rec || { kategori: 'PARTS', tgl: todayStr(), status: 'QUOTATION', customer: '', nilai_quot: 0, no_quot: '', catatan: '', nilai_po: 0, nilai_jual: 0, tgl_po: '', tgl_jual: '' };
     var cmap = {}; // daftar customer: master (dengan grup) + nama yang hanya ada di quotation lama
-    if (S.cust) S.cust.list.forEach(function (c) { cmap[custKeyJs(c.nama)] = { nama: c.nama, grup: c.grup || '', akt: c.aktivitas }; });
+    if (S.cust) S.cust.list.forEach(function (c) { cmap[custKeyJs(c.nama)] = { nama: c.nama, grup: c.grup || '', akt: c.aktivitas, pk: c.pkps }; });
     S.quotes.forEach(function (q) { var k = custKeyJs(q.customer); if (!cmap[k]) cmap[k] = { nama: q.customer, grup: '', akt: '' }; });
     var clist = Object.keys(cmap).map(function (k) { return cmap[k]; }).sort(function (x, y) { return x.nama.localeCompare(y.nama); });
     var gset = {}; clist.forEach(function (c) { if (c.grup) gset[c.grup] = 1; });
@@ -568,7 +568,7 @@
       function updInfo() {
         var v = inp.value.trim(), c = v && find(v);
         if (!v) { info.innerHTML = ''; gw.hidden = true; return; }
-        if (c) { info.innerHTML = 'Grup: <b>' + esc(c.grup || 'belum diatur') + '</b>' + (c.akt ? ' · ' + esc(AKT_LABEL[c.akt] || c.akt) : ''); gw.hidden = true; }
+        if (c) { info.innerHTML = 'Grup: <b>' + esc(c.grup || 'belum diatur') + '</b>' + (c.akt ? ' · ' + esc(AKT_LABEL[c.akt] || c.akt) : '') + (c.pk ? '<br>PKPS: ' + pkPill(c.pk.status) + ' ' + pkShort(c.pk) : ''); gw.hidden = true; }
         else { info.innerHTML = 'Customer baru — akan ditambahkan ke daftar Customer.'; gw.hidden = false; }
       }
       function draw(all) {
@@ -668,7 +668,7 @@
   /* ============================================================
    * CUSTOMER
    * ============================================================ */
-  var SORT_ASC = { nama: 1, g: 1, pic: 1, grup: 1, tahap: 1, next: 1, cust: 1, doc: 1, tgl: 1, jt: 1, kat: 1, target: 1, akt: 1, status: 1 }; // kolom teks: urutan alami A–Z; kolom angka: terbesar dulu
+  var SORT_ASC = { nama: 1, g: 1, pic: 1, grup: 1, tahap: 1, next: 1, cust: 1, doc: 1, tgl: 1, jt: 1, mulai: 1, kat: 1, target: 1, akt: 1, status: 1 }; // kolom teks: urutan alami A–Z; kolom angka: terbesar dulu
   function sortTh(active, dir, key, label, cls) {
     var on = active === key, asc = SORT_ASC[key] ? dir === 1 : dir === -1;
     return '<th class="' + (cls || '') + '" aria-sort="' + (on ? (asc ? 'ascending' : 'descending') : 'none') + '"><button type="button" class="thsort" data-sk="' + key + '" title="Klik untuk mengurutkan">' + label + ' <span>' + (on ? (asc ? '▲' : '▼') : '↕') + '</span></button></th>';
@@ -829,7 +829,7 @@
     if (!rows.length) { el.innerHTML = '<div class="empty">Tidak ada customer untuk filter ini.</div>'; return; }
     var fuN = {}; (S.fu || []).forEach(function (f) { fuN[f.customer_id] = (fuN[f.customer_id] || 0) + 1; });
     var body = rows.map(function (c, i) {
-      return '<tr><td class="num" style="text-align:left">' + (i + 1) + '</td><td><b>' + esc(c.nama) + '</b><div class="muted" style="font-size:12px">' + esc(c.grup || 'Grup belum diatur') + '</div></td>' +
+      return '<tr><td class="num" style="text-align:left">' + (i + 1) + '</td><td><b>' + esc(c.nama) + '</b><div class="muted" style="font-size:12px">' + esc(c.grup || 'Grup belum diatur') + (c.pkps && c.pkps.status !== 'NONE' ? ' · <span class="pill ' + PK_ST[c.pkps.status][1] + '" title="' + esc(pkShort(c.pkps)) + '">PKPS' + (c.pkps.diskon ? ' ' + pkDisk(c.pkps.diskon) : '') + '</span>' : '') + '</div></td>' +
         '<td><span class="kat">' + esc(AKT_LABEL[c.aktivitas] || c.aktivitas) + '</span></td><td class="num">' + (admin ? '<button class="linkbtn" data-mesin="' + esc(c.id) + '" title="Klik untuk update jumlah mesin">' + fmt(c.populasi) + '</button>' : fmt(c.populasi)) + '</td>' +
         d.years.map(function (yy) { return '<td class="num' + (yy === y ? ' cur' : '') + '">' + (c.inv[yy] ? fmt(c.inv[yy]) : '–') + '</td>'; }).join('') +
         '<td class="num">' + potBtn(c.nama, c.populasi, c.inv) + '</td>' +
@@ -909,6 +909,7 @@
     var body = '<div class="dl"><div><span>Grup</span><b>' + esc(c.grup || '–') + '</b></div><div><span>Aktivitas</span><b>' + esc(AKT_LABEL[c.aktivitas]) + '</b></div><div><span>Populasi mesin</span><b>' + fmt(c.populasi) + ' unit</b></div>' +
       '<div><span>Rata-rata beli parts/unit (sejak 2023)</span><b>' + (c.rata_unit ? rp(c.rata_unit) : '–') + '</b></div><div><span>Status invoice ' + S.year + '</span><b>' + stCust(c.status) + '</b></div>' +
       '<div><span>Quotation ' + S.year + '</span><b>' + (c.nq ? fmt(c.nq) + ' · ' + rp(c.vq) : '–') + '</b></div><div><span>Quotation terbuka</span><b>' + (c.open ? rp(c.open) : '–') + '</b></div>' +
+      '<div><span>PKPS</span><b>' + (c.pkps ? pkPill(c.pkps.status) + ' <span style="font-weight:500">' + pkShort(c.pkps) + '</span>' : '<span class="muted">Belum ada di daftar PKPS</span>') + '</b></div>' +
       '<div><span>Piutang (AR Invoice)</span><b>' + (c.piutang && c.piutang.sisa > 0 ? rp(c.piutang.sisa) + ' · ' + c.piutang.n + ' invoice' : '–') + '</b></div><div><span>Piutang terlambat</span><b>' + (c.piutang && c.piutang.telat > 0 ? rp(c.piutang.telat) + ' · terlama ' + fmt(c.piutang.maxTelat) + ' hari' : '–') + '</b></div></div>' +
       '<h3 style="font-size:13px">Invoice per tahun</h3>' + bars + '<div class="hint muted">* Periode Jan–Okt. Invoice 2026 = data awal Jan–Okt + penjualan setelah 31 Okt dari AR Invoice (tanpa PPN).</div>' + (c.catatan ? '<div class="note">' + esc(c.catatan) + '</div>' : '');
     var foot = (canEdit() ? '<button class="btn" id="cdEdit" style="margin-right:auto">Ubah</button>' : '') + (c.piutang && c.piutang.n ? '<button class="btn" id="cdAr">Lihat piutang</button>' : '') + '<button class="btn primary" data-close>Tutup</button>';
@@ -950,6 +951,356 @@
     setTimeout(function () { $('#cNama', ov).focus(); }, 30);
   }
 
+
+  /* ============================================================
+   * PKPS — perjanjian diskon / harga khusus per customer
+   * ============================================================ */
+  var PK_ST = { HABIS: ['Perlu diperbarui', 'bad'], SEGERA: ['Segera habis', 'warn'], AKTIF: ['Aktif', 'good'], NONE: ['Tidak ada PKPS', 'none'] };
+  var PK_ORDER = ['HABIS', 'SEGERA', 'AKTIF', 'NONE'];
+  function pkPill(s) { var x = PK_ST[s] || [s, 'none']; return '<span class="pill ' + x[1] + '">' + esc(x[0]) + '</span>'; }
+  function pkDisk(v) { return v ? nf2.format(v) + '%' : ''; }
+  function pkSisa(h) {
+    if (h == null) return '';
+    if (h < 0) return 'lewat ' + fmt(-h) + ' hari';
+    return h === 0 ? 'habis hari ini' : fmt(h) + ' hari lagi';
+  }
+  function pkShort(pk) { // ringkasan satu baris untuk halaman Customer & form Quotation
+    if (!pk) return '';
+    var d = pk.diskon ? 'diskon ' + pkDisk(pk.diskon) : (pk.skema ? '' : 'diskon belum diisi');
+    var sk = pk.skema ? esc(pk.skema) : '';
+    var per = pk.status === 'NONE' ? 'tidak ada PKPS' : pk.status === 'HABIS' ? 'berakhir ' + fmtTgl(pk.jatuh_tempo) : 'berlaku s.d. ' + fmtTgl(pk.jatuh_tempo) + (pk.status === 'SEGERA' ? ' (' + pkSisa(pk.sisa_hari) + ')' : '');
+    return [d, sk, per].filter(Boolean).join(' · ');
+  }
+  function addYear(s) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return '';
+    var y = +s.slice(0, 4) + 1, md = s.slice(5);
+    if (md === '02-29') md = '02-28';
+    return y + '-' + md;
+  }
+  function pkParseDisk(v) { // "10%", "0,1", "12,5 %", "KONTRAK SMART PRICE LIST / 20%"
+    var s = String(v == null ? '' : v).trim();
+    if (!s || s === '-' || s === '–') return { diskon: 0, skema: '' };
+    var m = /(\d+(?:[.,]\d+)?)\s*%/.exec(s), d = 0;
+    if (m) d = parseFloat(m[1].replace(',', '.'));
+    else if (/^\d+(?:[.,]\d+)?$/.test(s)) { d = parseFloat(s.replace(',', '.')); if (d > 0 && d <= 1) d = d * 100; } // diskon tidak memakai pemisah ribuan
+    var skema = /[A-Za-z]/.test(s) ? s.replace(/[\s\/-]*\d+(?:[.,]\d+)?\s*%?\s*$/, '').trim() : '';
+    return { diskon: Math.round(d * 100) / 100, skema: skema };
+  }
+
+  function pPKPS(token) {
+    return call('listPKPS', { year: S.year }).then(function (d) {
+      if (stale(token)) return;
+      S.pk = d; drawPKPS();
+    });
+  }
+  function pkInv(r, y) { return r.cust && r.cust.inv ? (r.cust.inv[y] || 0) : 0; }
+  function pkFiltered() {
+    var f = S.pkf, t = f.text.trim().toLowerCase(), y = S.year;
+    var rows = S.pk.rows.filter(function (r) {
+      if (f.st !== 'ALL' && r.status !== f.st) return false;
+      if (f.grup && (r.cust ? r.cust.grup : '') !== f.grup) return false;
+      if (f.disk === 'ADA' && !r.diskon) return false;
+      if (f.disk === 'KOSONG' && r.diskon) return false;
+      if (f.disk === 'KONTRAK' && !r.skema) return false;
+      if (t && (r.customer + ' ' + (r.cust ? r.cust.nama + ' ' + r.cust.grup : '') + ' ' + r.skema).toLowerCase().indexOf(t) < 0) return false;
+      return true;
+    });
+    var k = f.sort, dir = f.dir;
+    var val = function (r) {
+      if (k === 'nama') return r.customer;
+      if (k === 'mulai') return r.tgl_mulai || null;
+      if (k === 'jt') return r.jatuh_tempo || null;
+      if (k === 'disk') return r.diskon || null;
+      if (k === 'iprev') return pkInv(r, y - 1);
+      if (k === 'icur') return pkInv(r, y);
+      if (k === 'piutang') return r.cust && r.cust.piutang ? r.cust.piutang.sisa : 0;
+      return null;
+    };
+    rows.sort(function (a, b) {
+      var res;
+      if (k === 'status') res = (PK_ORDER.indexOf(a.status) - PK_ORDER.indexOf(b.status)) * dir || cmpBy(a.jatuh_tempo || null, b.jatuh_tempo || null, 1);
+      else res = cmpBy(val(a), val(b), dir);
+      return res || a.customer.localeCompare(b.customer);
+    });
+    return rows;
+  }
+  function drawPKPS() {
+    var d = S.pk, L = d.rows, y = S.year, ed = canEdit();
+    var head = '<div class="page-head"><div><h2>PKPS</h2><p>Perjanjian diskon / harga khusus per customer. Status dihitung otomatis dari tanggal jatuh tempo dibanding hari ini (' + esc(fmtTgl(d.today)) + ').</p></div>' +
+      (ed && !d.missing ? '<div class="row"><button class="btn" id="pkImp">Impor dari Excel</button><button class="btn primary" id="pkNew">+ PKPS baru</button></div>' : '') + '</div>';
+    if (d.missing) {
+      $('#view').innerHTML = head + '<div class="err">Tabel PKPS belum dibuat di database.</div><div class="note section-gap"><b>Untuk Admin:</b> buka Supabase → <b>SQL Editor</b> → <b>New query</b>, tempel seluruh isi berkas <code>supabase/pkps.sql</code>, lalu klik <b>Run</b>. Berkas itu sekaligus mengisi data awal PKPS. Setelah itu klik tombol muat ulang di kanan atas.</div>';
+      return;
+    }
+    var cnt = { ALL: L.length }; PK_ORDER.forEach(function (s) { cnt[s] = L.filter(function (r) { return r.status === s; }).length; });
+    var punya = L.length - cnt.NONE;
+    var kpi = function (label, val, foot, cls) { return '<div class="card kpi"><div class="kpi-label">' + label + '</div><div class="kpi-value"' + (cls ? ' style="color:var(--' + cls + ')"' : '') + '>' + val + '</div><div class="kpi-foot">' + foot + '</div></div>'; };
+    var kpis = '<div class="grid g4">' +
+      kpi('Customer di daftar PKPS', fmt(L.length), fmt(punya) + ' punya PKPS · ' + fmt(cnt.NONE) + ' tidak ada PKPS') +
+      kpi('PKPS aktif', fmt(cnt.AKTIF), 'berlaku lebih dari ' + d.warnDays + ' hari lagi', cnt.AKTIF ? 'good' : '') +
+      kpi('Segera habis', fmt(cnt.SEGERA), 'jatuh tempo dalam ' + d.warnDays + ' hari', cnt.SEGERA ? 'warn' : '') +
+      kpi('Perlu diperbarui', fmt(cnt.HABIS), 'sudah lewat jatuh tempo', cnt.HABIS ? 'bad' : '') + '</div>';
+    var alert = '';
+    if (cnt.HABIS || cnt.SEGERA) {
+      alert = '<div class="note section-gap">⚠️ ' + (cnt.HABIS ? '<b>' + fmt(cnt.HABIS) + ' PKPS sudah lewat jatuh tempo</b>' : '') + (cnt.HABIS && cnt.SEGERA ? ' dan ' : '') +
+        (cnt.SEGERA ? '<b>' + fmt(cnt.SEGERA) + ' PKPS akan habis dalam ' + d.warnDays + ' hari</b>' : '') +
+        '. ' + (ed ? 'Setelah PKPS diperbarui dengan customer, klik <b>Perpanjang</b> pada barisnya untuk mencatat periode baru (periode lama tersimpan di riwayat).' : 'Hubungi tim sales untuk pembaruan PKPS.') + '</div>';
+    }
+    // sebaran diskon & penjualan per status
+    var DS = {};
+    L.forEach(function (r) { if (r.status === 'NONE' && !r.diskon) return; var k = r.diskon ? pkDisk(r.diskon) : 'Belum diisi'; DS[k] = DS[k] || { k: k, v: r.diskon || -1, n: 0 }; DS[k].n++; });
+    var dl = Object.keys(DS).map(function (k) { return DS[k]; }).sort(function (a, b) { return b.v - a.v; }), dmax = Math.max.apply(null, dl.map(function (o) { return o.n; }).concat([1]));
+    var dBars = dl.map(function (o) { return '<div class="hbar pk-hbar"><span>' + esc(o.k) + '</span><div class="hb-track"><i style="width:' + Math.round(o.n / dmax * 100) + '%"></i></div><b>' + fmt(o.n) + ' customer</b></div>'; }).join('') || '<div class="muted">Belum ada data diskon.</div>';
+    var SV = {}; PK_ORDER.forEach(function (s) { SV[s] = 0; }); L.forEach(function (r) { SV[r.status] += pkInv(r, y); });
+    var svTot = PK_ORDER.reduce(function (a, s) { return a + SV[s]; }, 0), svMax = Math.max.apply(null, PK_ORDER.map(function (s) { return SV[s]; }).concat([1]));
+    var sBars = PK_ORDER.map(function (s) { return '<div class="hbar pk-hbar"><span>' + esc(PK_ST[s][0]) + '</span><div class="hb-track"><i class="b-' + PK_ST[s][1] + '" style="width:' + Math.round(SV[s] / svMax * 100) + '%"></i></div><b>' + compact(SV[s]) + (svTot ? ' <span class="muted">(' + pct(SV[s] / svTot, 0) + ')</span>' : '') + '</b></div>'; }).join('');
+    var cards = '<div class="grid g2 section-gap"><div class="card card-pad"><h3>Sebaran diskon</h3><div class="sub">Jumlah customer per besaran diskon PKPS</div>' + dBars + '</div>' +
+      '<div class="card card-pad"><h3>Invoice ' + y + ' customer PKPS per status</h3><div class="sub">Dari data Customer' + (y === 2026 ? ' (Jan–Okt + AR Invoice setelahnya, tanpa PPN)' : '') + '. Menunjukkan besarnya penjualan dari customer yang PKPS-nya perlu diperbarui.</div>' + sBars + '</div></div>';
+    var chips = [['ALL', 'Semua']].concat(PK_ORDER.map(function (s) { return [s, PK_ST[s][0]]; })).map(function (c) {
+      return '<button class="chip" data-pst="' + c[0] + '" aria-pressed="' + (S.pkf.st === c[0]) + '">' + esc(c[1]) + '<span class="c">' + (cnt[c[0]] || 0) + '</span></button>';
+    }).join('');
+    var gset = {}; L.forEach(function (r) { if (r.cust && r.cust.grup) gset[r.cust.grup] = 1; });
+    var grupOpts = '<option value="">Semua grup</option>' + Object.keys(gset).sort().map(function (g) { return '<option' + (S.pkf.grup === g ? ' selected' : '') + '>' + esc(g) + '</option>'; }).join('');
+    var diskOpts = [['', 'Semua diskon'], ['ADA', 'Ada diskon'], ['KOSONG', 'Diskon belum diisi'], ['KONTRAK', 'Kontrak price list']].map(function (o) { return '<option value="' + o[0] + '"' + (S.pkf.disk === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('');
+    var sortOpts = [['status', 'Status (perlu diperbarui dulu)'], ['jt', 'Jatuh tempo terdekat'], ['nama', 'Nama A–Z'], ['disk', 'Diskon terbesar'], ['icur', 'Invoice ' + y + ' terbesar'], ['piutang', 'Piutang terbesar']].map(function (o) { return '<option value="' + o[0] + '"' + (S.pkf.sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('');
+    $('#view').innerHTML = head + kpis + alert + cards +
+      '<div class="card section-gap"><div class="card-pad toolbar row" style="justify-content:space-between"><div class="chips">' + chips + '</div>' +
+      '<div class="row"><select id="pkGrup" aria-label="Filter grup">' + grupOpts + '</select><select id="pkDisk" aria-label="Filter diskon">' + diskOpts + '</select><select id="pkSort" aria-label="Urutkan">' + sortOpts + '</select><input type="text" id="pkText" placeholder="Cari customer / grup / skema" value="' + esc(S.pkf.text) + '"></div></div><div id="pkTable"></div></div>' +
+      '<div class="note section-gap"><b>Cara membaca:</b> <b>Aktif</b> = berlaku lebih dari ' + d.warnDays + ' hari lagi · <b>Segera habis</b> = jatuh tempo dalam ' + d.warnDays + ' hari · <b>Perlu diperbarui</b> = sudah lewat jatuh tempo · <b>Tidak ada PKPS</b> = customer tanpa perjanjian (diskon yang tercantum adalah diskon biasa). ' +
+      'Kolom invoice diambil dari menu Customer. Customer di daftar ini terhubung ke master Customer lewat nama; bila nama di PKPS belum ada di master, ditandai "belum terhubung".</div>';
+    drawPKPSTable();
+    $$('[data-pst]').forEach(function (c) { c.addEventListener('click', function () { S.pkf.st = c.dataset.pst; drawPKPS(); }); });
+    $('#pkGrup').addEventListener('change', function (e) { S.pkf.grup = e.target.value; drawPKPSTable(); });
+    $('#pkDisk').addEventListener('change', function (e) { S.pkf.disk = e.target.value; drawPKPSTable(); });
+    $('#pkSort').addEventListener('change', function (e) { S.pkf.sort = e.target.value; S.pkf.dir = 1; drawPKPSTable(); });
+    $('#pkText').addEventListener('input', function (e) { S.pkf.text = e.target.value; drawPKPSTable(); });
+    var nb = $('#pkNew'); if (nb) nb.addEventListener('click', function () { pkModal(null); });
+    var ib = $('#pkImp'); if (ib) ib.addEventListener('click', pkImportModal);
+  }
+  function drawPKPSTable() {
+    var rows = pkFiltered(), y = S.year, ed = canEdit(), el = $('#pkTable');
+    if (!rows.length) { el.innerHTML = '<div class="empty">' + (S.pk.rows.length ? 'Tidak ada PKPS untuk filter ini.' : 'Belum ada data PKPS.' + (ed ? ' Klik "+ PKPS baru" atau "Impor dari Excel".' : '')) + '</div>'; return; }
+    var body = rows.map(function (r, i) {
+      var c = r.cust, sub = c ? esc(c.grup || 'Grup belum diatur') + (custKeyJs(c.nama) !== custKeyJs(r.customer) ? ' · master: ' + esc(c.nama) : '') : '<span class="pill warn">belum terhubung ke master Customer</span>';
+      var pi = c && c.piutang && c.piutang.sisa > 0 ? c.piutang : null;
+      return '<tr><td class="num" style="text-align:left">' + (i + 1) + '</td>' +
+        '<td><button class="linkbtn" data-pkd="' + esc(r.id) + '"><b>' + esc(r.customer) + '</b></button><div class="muted" style="font-size:12px">' + sub + '</div></td>' +
+        '<td>' + pkPill(r.status) + '</td>' +
+        '<td>' + (r.tgl_mulai ? esc(fmtTgl(r.tgl_mulai)) : '<span class="muted">–</span>') + '</td>' +
+        '<td>' + (r.jatuh_tempo ? esc(fmtTgl(r.jatuh_tempo)) + '<div class="muted" style="font-size:12px">' + esc(pkSisa(r.sisa_hari)) + '</div>' : '<span class="muted">–</span>') + '</td>' +
+        '<td class="num">' + (r.diskon ? '<b>' + pkDisk(r.diskon) + '</b>' : '<span class="muted">–</span>') + (r.skema ? '<div class="muted" style="font-size:11px;white-space:normal;max-width:200px;margin-left:auto">' + esc(r.skema) + '</div>' : '') + '</td>' +
+        '<td class="num">' + (pkInv(r, y - 1) ? fmt(pkInv(r, y - 1)) : '–') + '</td>' +
+        '<td class="num cur">' + (pkInv(r, y) ? fmt(pkInv(r, y)) : '–') + '</td>' +
+        '<td class="num">' + (pi ? '<button class="linkbtn" data-pkar="' + esc(c.id) + '">' + fmt(pi.sisa) + '</button>' + (pi.telat > 0 ? '<div><span class="pill ' + (pi.maxTelat > 60 ? 'bad' : 'warn') + '">telat ' + fmt(pi.maxTelat) + ' hr</span></div>' : '') : '–') + '</td>' +
+        '<td><div class="cell-actions">' + (ed ? (r.status !== 'AKTIF' ? '<button class="btn sm primary" data-pkr="' + esc(r.id) + '">' + (r.status === 'NONE' ? 'Buat PKPS' : 'Perpanjang') + '</button>' : '') + '<button class="btn sm" data-pke="' + esc(r.id) + '">Ubah</button>' : '<button class="btn sm" data-pkd="' + esc(r.id) + '">Detail</button>') + '</div></td></tr>';
+    }).join('');
+    var k = S.pkf.sort, dr = S.pkf.dir, sum = function (fn) { return fmt(rows.reduce(function (a, r) { return a + fn(r); }, 0)); };
+    var dk = rows.filter(function (r) { return r.diskon; });
+    el.innerHTML = '<div class="tbl-wrap"><table class="t dense"><thead><tr><th>No</th>' + sortTh(k, dr, 'nama', 'Customer / grup', '') + sortTh(k, dr, 'status', 'Status', '') + sortTh(k, dr, 'mulai', 'Mulai', '') + sortTh(k, dr, 'jt', 'Jatuh tempo', '') +
+      sortTh(k, dr, 'disk', 'Diskon', 'num') + sortTh(k, dr, 'iprev', 'Invoice ' + (y - 1), 'num') + sortTh(k, dr, 'icur', 'Invoice ' + y, 'num cur') + sortTh(k, dr, 'piutang', 'Piutang (AR)', 'num') + '<th></th></tr></thead><tbody>' + body +
+      '</tbody><tfoot><tr><td colspan="5">' + fmt(rows.length) + ' customer</td><td class="num">' + (dk.length ? 'rata-rata ' + pkDisk(Math.round(dk.reduce(function (a, r) { return a + r.diskon; }, 0) / dk.length * 100) / 100) : '') + '</td><td class="num">' + sum(function (r) { return pkInv(r, y - 1); }) + '</td><td class="num">' + sum(function (r) { return pkInv(r, y); }) + '</td><td class="num">' + sum(function (r) { return r.cust && r.cust.piutang ? r.cust.piutang.sisa : 0; }) + '</td><td></td></tr></tfoot></table></div>';
+    $$('[data-sk]', el).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var kk = b.dataset.sk;
+        if (S.pkf.sort === kk) S.pkf.dir = -S.pkf.dir; else { S.pkf.sort = kk; S.pkf.dir = 1; }
+        var sel = $('#pkSort');
+        if (sel) { if (!$('option[value="' + kk + '"]', sel)) { var o = document.createElement('option'); o.value = kk; o.textContent = 'Sesuai kolom yang diklik'; sel.appendChild(o); } sel.value = S.pkf.sort; }
+        drawPKPSTable();
+      });
+    });
+    $$('[data-pkd]', el).forEach(function (b) { b.addEventListener('click', function () { pkDetail(pkById(b.dataset.pkd)); }); });
+    $$('[data-pke]', el).forEach(function (b) { b.addEventListener('click', function () { pkModal(pkById(b.dataset.pke)); }); });
+    $$('[data-pkr]', el).forEach(function (b) { b.addEventListener('click', function () { pkRenew(pkById(b.dataset.pkr)); }); });
+    $$('[data-pkar]', el).forEach(function (b) { b.addEventListener('click', function () { openARFor(b.dataset.pkar); }); });
+  }
+  function pkById(id) { return S.pk.rows.filter(function (r) { return r.id === id; })[0]; }
+
+  function pkDetail(r) {
+    if (!r) return;
+    var c = r.cust, y = S.year, yrs = (S.pk.years || []).filter(function (v) { return v >= y - 3 && v <= y; });
+    var max = Math.max.apply(null, yrs.map(function (v) { return pkInv(r, v); }).concat([1]));
+    var bars = c ? yrs.map(function (v) { return '<div class="hbar"><span>' + v + (v <= 2025 ? '*' : '') + '</span><div class="hb-track"><i style="width:' + Math.round(pkInv(r, v) / max * 100) + '%"></i></div><b>' + (pkInv(r, v) ? rp(pkInv(r, v)) : '–') + '</b></div>'; }).join('') : '';
+    var riw = String(r.riwayat || '').split('\n').filter(Boolean);
+    var body = '<div class="dl">' +
+      '<div><span>Status</span><b>' + pkPill(r.status) + '</b></div>' +
+      '<div><span>Periode</span><b>' + (r.jatuh_tempo ? esc(fmtTgl(r.tgl_mulai)) + ' s.d. ' + esc(fmtTgl(r.jatuh_tempo)) : 'Tidak ada PKPS') + '</b></div>' +
+      (r.jatuh_tempo ? '<div><span>Sisa waktu</span><b>' + esc(pkSisa(r.sisa_hari)) + '</b></div>' : '') +
+      '<div><span>Diskon</span><b style="font-size:20px">' + (r.diskon ? pkDisk(r.diskon) : '–') + '</b></div>' +
+      (r.skema ? '<div><span>Skema / kontrak harga</span><b>' + esc(r.skema) + '</b></div>' : '') +
+      '<div><span>Customer di master</span><b>' + (c ? esc(c.nama) : '<span class="pill warn">belum terhubung</span>') + '</b></div>' +
+      (c ? '<div><span>Grup · aktivitas</span><b>' + esc(c.grup || '–') + ' · ' + esc(AKT_LABEL[c.aktivitas] || c.aktivitas || '–') + '</b></div>' : '') +
+      (c && c.piutang && c.piutang.sisa > 0 ? '<div><span>Piutang (AR)</span><b>' + rp(c.piutang.sisa) + (c.piutang.telat > 0 ? ' · telat ' + fmt(c.piutang.maxTelat) + ' hari' : '') + '</b></div>' : '') +
+      '</div>' +
+      (bars ? '<h3 style="font-size:13px">Invoice per tahun</h3>' + bars + '<div class="hint muted">* Periode Jan–Okt.</div>' : '') +
+      (r.catatan ? '<div class="note">' + esc(r.catatan) + '</div>' : '') +
+      (riw.length ? '<h3 style="font-size:13px">Riwayat periode sebelumnya</h3><ul style="margin:4px 0 0 18px;padding:0;font-size:12px">' + riw.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>' : '') +
+      '<div class="hint muted" style="margin-top:8px">Terakhir diubah: ' + esc(r.diubah || '–') + (r.diubah_oleh ? ' oleh ' + esc(r.diubah_oleh) : '') + '</div>';
+    var ed = canEdit();
+    var foot = (ed ? '<button class="btn" id="pdEdit" style="margin-right:auto">Ubah</button>' : '') + (ed && r.status !== 'AKTIF' ? '<button class="btn" id="pdRenew">' + (r.status === 'NONE' ? 'Buat PKPS' : 'Perpanjang') + '</button>' : '') + (c && c.piutang && c.piutang.n ? '<button class="btn" id="pdAr">Lihat piutang</button>' : '') + '<button class="btn primary" data-close>Tutup</button>';
+    var ov = openModal({ title: r.customer, body: body, foot: foot });
+    var e = $('#pdEdit', ov); if (e) e.addEventListener('click', function () { ov.close(); pkModal(r); });
+    var rn = $('#pdRenew', ov); if (rn) rn.addEventListener('click', function () { ov.close(); pkRenew(r); });
+    var ab = $('#pdAr', ov); if (ab) ab.addEventListener('click', function () { ov.close(); openARFor(c.id); });
+  }
+
+  function pkStatusPreview(jt) {
+    if (!jt) return pkPill('NONE');
+    var h = Math.round(dayNumJs(jt) - dayNumJs(S.pk.today));
+    return pkPill(h < 0 ? 'HABIS' : h <= S.pk.warnDays ? 'SEGERA' : 'AKTIF') + ' <span class="muted">' + esc(pkSisa(h)) + '</span>';
+  }
+  function pkWireDates(ov, idM, idJ, idInfo) {
+    var m = $('#' + idM, ov), j = $('#' + idJ, ov), info = $('#' + idInfo, ov), auto = !j.value || j.value === addYear(m.value);
+    function upd() { info.innerHTML = 'Status bila disimpan: ' + pkStatusPreview(j.value); }
+    m.addEventListener('change', function () { if (auto && m.value) j.value = addYear(m.value); upd(); });
+    j.addEventListener('change', function () { auto = j.value === addYear(m.value); upd(); });
+    upd();
+  }
+  function pkSkemaList() {
+    var s = {}; S.pk.rows.forEach(function (r) { if (r.skema) s[r.skema] = 1; });
+    return '<datalist id="pkSkList">' + Object.keys(s).sort().map(function (k) { return '<option value="' + esc(k) + '">'; }).join('') + '</datalist>';
+  }
+  function pkModal(rec) {
+    var isNew = !rec; rec = rec || { customer: '', tgl_mulai: todayStr(), jatuh_tempo: addYear(todayStr()), diskon: 0, skema: '', catatan: '' };
+    var cl = '<datalist id="pkCustList">' + (S.pk.custs || []).slice().sort(function (a, b) { return a.nama.localeCompare(b.nama); }).map(function (c) { return '<option value="' + esc(c.nama) + '">' + esc(c.grup || '') + '</option>'; }).join('') + '</datalist>';
+    var body = '<div id="mErr"></div>' + cl + pkSkemaList() +
+      '<div class="fld"><label for="pkCust">Customer (BP Name)</label><input type="text" id="pkCust" list="pkCustList" value="' + esc(rec.customer) + '" placeholder="Ketik atau pilih dari master customer" autocomplete="off"><div class="hint" id="pkCustInfo"></div></div>' +
+      '<div class="f2"><div class="fld"><label for="pkMulai">Tanggal mulai PKPS</label><input type="date" id="pkMulai" value="' + esc(rec.tgl_mulai) + '"></div>' +
+      '<div class="fld"><label for="pkJt">Jatuh tempo PKPS</label><input type="date" id="pkJt" value="' + esc(rec.jatuh_tempo) + '"><div class="hint muted">Otomatis 1 tahun setelah tanggal mulai; bisa diubah.</div></div></div>' +
+      '<div class="hint" id="pkStInfo" style="margin:-4px 0 10px"></div>' +
+      '<div class="f2"><div class="fld"><label for="pkDiskI">Diskon (%)</label><input type="text" inputmode="decimal" id="pkDiskI" value="' + (rec.diskon ? esc(nf2.format(rec.diskon)) : '') + '" placeholder="mis. 10 atau 12,5"></div>' +
+      '<div class="fld"><label for="pkSkema">Skema / kontrak harga <span class="muted">(opsional)</span></label><input type="text" id="pkSkema" list="pkSkList" maxlength="120" value="' + esc(rec.skema) + '" placeholder="mis. KONTRAK SMART PRICE LIST"></div></div>' +
+      '<label class="row" style="gap:6px;font-size:13px;margin:-2px 0 10px"><input type="checkbox" id="pkNone"' + (!isNew && !rec.jatuh_tempo ? ' checked' : '') + '> Customer ini <b>tidak punya PKPS</b> (kosongkan tanggal)</label>' +
+      '<div class="fld"><label for="pkCat">Catatan <span class="muted">(opsional)</span></label><textarea id="pkCat" rows="2" maxlength="1000">' + esc(rec.catatan) + '</textarea></div>' +
+      (!isNew ? '<div class="hint muted">Untuk memperbarui PKPS ke periode baru, pakai tombol <b>Perpanjang</b> supaya periode lama tersimpan di riwayat. Form ini untuk koreksi data.</div>' : '');
+    var foot = (!isNew ? '<button class="btn danger" id="pkDel" style="margin-right:auto">Hapus</button>' : '') + '<button class="btn" data-close>Batal</button><button class="btn primary" id="pkSave">Simpan</button>';
+    var ov = openModal({ title: isNew ? 'PKPS baru' : 'Ubah PKPS', body: body, foot: foot });
+    var none = $('#pkNone', ov), m = $('#pkMulai', ov), j = $('#pkJt', ov);
+    function syncNone() { m.disabled = j.disabled = none.checked; if (none.checked) { m.value = ''; j.value = ''; } $('#pkStInfo', ov).innerHTML = 'Status bila disimpan: ' + pkStatusPreview(j.value); }
+    none.addEventListener('change', function () { if (!none.checked && !m.value) { m.value = todayStr(); j.value = addYear(m.value); } syncNone(); });
+    pkWireDates(ov, 'pkMulai', 'pkJt', 'pkStInfo'); if (none.checked) syncNone();
+    var ci = $('#pkCust', ov);
+    function custInfo() {
+      var v = custKeyJs(ci.value), ak = arKeyJs(ci.value), hit = (S.pk.custs || []).filter(function (c) { return custKeyJs(c.nama) === v; })[0] || (S.pk.custs || []).filter(function (c) { return arKeyJs(c.nama) === ak; })[0];
+      $('#pkCustInfo', ov).innerHTML = !ci.value.trim() ? '' : hit ? 'Terhubung ke master: <b>' + esc(hit.nama) + '</b>' + (hit.grup ? ' · ' + esc(hit.grup) : '') : '<span style="color:var(--warn)">Belum ada di master Customer — tetap bisa disimpan, tetapi data invoice & piutang tidak ikut tampil.</span>';
+    }
+    ci.addEventListener('input', custInfo); custInfo();
+    $('#pkSave', ov).addEventListener('click', function () {
+      var p = { id: rec.id, customer: ci.value, tgl_mulai: none.checked ? '' : m.value, jatuh_tempo: none.checked ? '' : j.value, diskon: parseNumId($('#pkDiskI', ov).value), skema: $('#pkSkema', ov).value, catatan: $('#pkCat', ov).value };
+      $$('.modal-foot .btn', ov).forEach(function (b) { b.disabled = true; });
+      call('savePKPS', p).then(function () { S.cust = null; toast('PKPS ' + p.customer.trim() + ' disimpan.'); ov.close(); render(); }).catch(function (e) {
+        $('#mErr', ov).innerHTML = '<div class="err">' + esc(e.message) + '</div>'; $$('.modal-foot .btn', ov).forEach(function (b) { b.disabled = false; });
+      });
+    });
+    var del = $('#pkDel', ov);
+    if (del) del.addEventListener('click', function () {
+      if (!window.confirm('Hapus data PKPS ' + rec.customer + '?\nRiwayat periodenya ikut terhapus. Tindakan ini tidak dapat dibatalkan.')) return;
+      call('deletePKPS', { id: rec.id }).then(function () { S.cust = null; toast('PKPS dihapus.'); ov.close(); render(); }).catch(function (e) { toast(e.message, true); });
+    });
+    setTimeout(function () { (isNew ? ci : $('#pkDiskI', ov)).focus(); }, 30);
+  }
+
+  /** Perpanjang: catat periode baru; periode lama otomatis masuk riwayat. */
+  function pkRenew(r) {
+    if (!r) return;
+    var today = S.pk.today, start = r.jatuh_tempo && r.jatuh_tempo >= today ? r.jatuh_tempo : today;
+    var body = '<div id="mErr"></div>' + pkSkemaList() + '<div class="dl"><div><span>Customer</span><b>' + esc(r.customer) + '</b></div>' +
+      '<div><span>Periode sekarang</span><b>' + (r.jatuh_tempo ? esc(fmtTgl(r.tgl_mulai)) + ' s.d. ' + esc(fmtTgl(r.jatuh_tempo)) + ' ' + pkPill(r.status) : 'Tidak ada PKPS') + '</b></div>' +
+      '<div><span>Diskon sekarang</span><b>' + (r.diskon ? pkDisk(r.diskon) : '–') + (r.skema ? ' · ' + esc(r.skema) : '') + '</b></div></div>' +
+      '<div class="f2"><div class="fld"><label for="rnMulai">Mulai periode baru</label><input type="date" id="rnMulai" value="' + start + '"></div>' +
+      '<div class="fld"><label for="rnJt">Jatuh tempo baru</label><input type="date" id="rnJt" value="' + addYear(start) + '"></div></div>' +
+      '<div class="hint" id="rnInfo" style="margin:-4px 0 10px"></div>' +
+      '<div class="f2"><div class="fld"><label for="rnDisk">Diskon (%)</label><input type="text" inputmode="decimal" id="rnDisk" value="' + (r.diskon ? esc(nf2.format(r.diskon)) : '') + '"></div>' +
+      '<div class="fld"><label for="rnSkema">Skema / kontrak harga <span class="muted">(opsional)</span></label><input type="text" id="rnSkema" list="pkSkList" maxlength="120" value="' + esc(r.skema) + '"></div></div>' +
+      '<div class="hint muted">Tanggal mulai disarankan: hari setelah PKPS lama berakhir, atau hari ini bila PKPS lama sudah lewat. Sesuaikan dengan tanggal di dokumen PKPS yang baru.</div>';
+    var ov = openModal({ title: r.status === 'NONE' ? 'Buat PKPS' : 'Perpanjang PKPS', body: body, foot: '<button class="btn" data-close>Batal</button><button class="btn primary" id="rnSave">Simpan periode baru</button>' });
+    pkWireDates(ov, 'rnMulai', 'rnJt', 'rnInfo');
+    $('#rnSave', ov).addEventListener('click', function () {
+      var p = { id: r.id, renew: true, customer: r.customer, tgl_mulai: $('#rnMulai', ov).value, jatuh_tempo: $('#rnJt', ov).value, diskon: parseNumId($('#rnDisk', ov).value), skema: $('#rnSkema', ov).value, catatan: r.catatan };
+      if (!p.tgl_mulai || !p.jatuh_tempo) { $('#mErr', ov).innerHTML = '<div class="err">Isi tanggal mulai dan jatuh tempo periode baru.</div>'; return; }
+      $$('.modal-foot .btn', ov).forEach(function (b) { b.disabled = true; });
+      call('savePKPS', p).then(function () { S.cust = null; toast('PKPS ' + r.customer + ' diperpanjang s.d. ' + fmtTgl(p.jatuh_tempo) + '.'); ov.close(); render(); }).catch(function (e) {
+        $('#mErr', ov).innerHTML = '<div class="err">' + esc(e.message) + '</div>'; $$('.modal-foot .btn', ov).forEach(function (b) { b.disabled = false; });
+      });
+    });
+    setTimeout(function () { $('#rnMulai', ov).focus(); }, 30);
+  }
+
+  /* ---------- impor daftar PKPS dari Excel (tempel atau CSV) ---------- */
+  var PK_COLS = [
+    ['cust', 'Nama customer (BP Name)', true, ['bpname', 'customername', 'namacustomer', 'customer', 'namabp', 'nama', 'cardname']],
+    ['mulai', 'Tanggal mulai PKPS', false, ['startdatepkps', 'startdate', 'tglmulai', 'tanggalmulai', 'mulai', 'start']],
+    ['jt', 'Jatuh tempo PKPS', false, ['jatuhtempo', 'duedate', 'tgljatuhtempo', 'enddate', 'berakhir', 'expired']],
+    ['disk', 'Diskon', false, ['diskon', 'discount', 'disc']]
+  ];
+  function pkImportModal() {
+    var body = '<div id="mErr"></div><div class="note"><b>Untuk apa:</b> memperbarui daftar PKPS dari file Excel (format seperti PKPS_SPT). Customer baru ditambahkan; customer yang sudah ada diperbarui bila tanggal / diskonnya berbeda. ' +
+      'Sel kosong di file <b>tidak menghapus</b> isi yang sudah ada, dan bila jatuh tempo di file lebih lama dari di aplikasi, data aplikasi <b>tidak diubah</b>. Kolom Status di file diabaikan (status dihitung otomatis).</div>' +
+      '<div class="fld"><label for="pkiTxt">Tempel dari Excel <span class="muted">(blok tabel termasuk baris judul → salin → tempel)</span></label><textarea id="pkiTxt" rows="6" style="font-family:monospace;font-size:12px;white-space:pre" placeholder="No&#9;BP Name&#9;Start Date PKPS&#9;Status&#9;Jatuh Tempo&#9;Diskon"></textarea></div>' +
+      '<div class="fld"><label for="pkiFile">atau pilih file CSV</label><input type="file" id="pkiFile" accept=".csv,.txt,text/csv,text/plain"><div class="hint muted">Diskon boleh ditulis 10%, 0,1, atau "KONTRAK SMART PRICE LIST / 20%". Tanggal dibaca sebagai tanggal-bulan-tahun (mis. 03.10.23) — cek hasilnya di pemeriksaan.</div></div>' +
+      '<div id="pkiMap"></div><div id="pkiPrev"></div>';
+    var ov = openModal({ title: 'Impor daftar PKPS', body: body, foot: '<button class="btn" data-close>Batal</button><button class="btn" id="pkiCheck">Periksa dulu</button><button class="btn primary" id="pkiGo" disabled>Simpan perubahan</button>', wide: true });
+    var grid = null, map = null, plan = null;
+    function err(m) { $('#mErr', ov).innerHTML = m ? '<div class="err">' + esc(m) + '</div>' : ''; }
+    function reset() { plan = null; $('#pkiGo', ov).disabled = true; $('#pkiPrev', ov).innerHTML = ''; }
+    function busy(b) { $$('.modal-foot .btn', ov).forEach(function (x) { x.disabled = b; }); if (!b) $('#pkiGo', ov).disabled = !(plan && plan.n); }
+    function drawMap() {
+      $('#pkiMap', ov).innerHTML = '<h3 style="font-size:13px;margin-top:6px">Kolom yang dipakai <span class="muted">(' + fmt(grid.length - 1) + ' baris terbaca — ubah bila tebakan kolom salah)</span></h3><div class="grid g4">' +
+        PK_COLS.map(function (c) {
+          return '<div class="fld"><label>' + esc(c[1]) + (c[2] ? ' <span class="req">*</span>' : '') + '</label><select data-pki="' + c[0] + '"><option value="-1">— tidak ada —</option>' +
+            grid[0].map(function (h, i) { return '<option value="' + i + '"' + (map[c[0]] === i ? ' selected' : '') + '>' + esc(h || 'Kolom ' + (i + 1)) + '</option>'; }).join('') + '</select></div>';
+        }).join('') + '</div>';
+      $$('[data-pki]', ov).forEach(function (sel) { sel.addEventListener('change', function () { map[sel.dataset.pki] = +sel.value; reset(); }); });
+    }
+    function load(text) {
+      err(''); reset(); $('#pkiMap', ov).innerHTML = '';
+      try { grid = siGrid(text); } catch (e) { grid = null; return err(e.message); }
+      map = siGuess(grid[0], PK_COLS); drawMap();
+    }
+    $('#pkiTxt', ov).addEventListener('input', function () { var t = this.value; if (t.trim()) load(t); else { grid = null; $('#pkiMap', ov).innerHTML = ''; reset(); } });
+    $('#pkiFile', ov).addEventListener('change', function () {
+      var f = this.files && this.files[0]; if (!f) return;
+      if (f.size > 5 * 1024 * 1024) return err('File terlalu besar (maksimal 5 MB).');
+      var fr = new FileReader(); fr.onerror = function () { err('File tidak dapat dibaca.'); };
+      fr.onload = function () { $('#pkiTxt', ov).value = ''; load(String(fr.result)); }; fr.readAsText(f);
+    });
+    function li(arr, f, max) { max = max || 80; return '<ul style="margin:4px 0 0 18px;padding:0">' + arr.slice(0, max).map(f).join('') + '</ul>' + (arr.length > max ? '<div class="muted">…dan ' + (arr.length - max) + ' lainnya</div>' : ''); }
+    function sec(title, arr, f, open) { return arr.length ? '<details' + (open ? ' open' : '') + ' style="margin-top:8px"><summary><b>' + title + ' (' + fmt(arr.length) + ')</b></summary>' + li(arr, f) + '</details>' : ''; }
+    var rowsOut = null;
+    $('#pkiCheck', ov).addEventListener('click', function () {
+      err(''); if (!grid) return err('Tempel data atau pilih file CSV terlebih dahulu.');
+      if (!(map.cust >= 0)) return err('Pilih kolom untuk: Nama customer (BP Name).');
+      var g = function (r, k) { var i = map[k]; return i == null || i < 0 || i >= r.length ? '' : r[i]; };
+      rowsOut = [];
+      grid.slice(1).forEach(function (r, i) {
+        if (!String(g(r, 'cust')).trim()) return;
+        var dk = pkParseDisk(g(r, 'disk')), rawM = g(r, 'mulai'), rawJ = g(r, 'jt'), m = siDate(rawM), j = siDate(rawJ);
+        rowsOut.push({ baris: i + 2, customer: g(r, 'cust'), tgl_mulai: rawM && !m ? 'x' : m, jatuh_tempo: rawJ && !j ? 'x' : j, diskon: dk.diskon, skema: dk.skema });
+      });
+      if (!rowsOut.length) return err('Tidak ada baris yang terbaca.');
+      busy(true);
+      call('previewPKPSImport', { rows: rowsOut }).then(function (r) {
+        plan = { n: r.baru.length + r.ubah.length };
+        var per = function (x) { return x.jatuh_tempo ? fmtTgl(x.tgl_mulai) + ' s.d. ' + fmtTgl(x.jatuh_tempo) : 'tanpa PKPS'; };
+        $('#pkiPrev', ov).innerHTML = '<div class="note" style="margin-top:10px"><b>Hasil pemeriksaan</b> — ' + fmt(r.n) + ' baris<br>' +
+          '<b>' + fmt(r.baru.length) + ' customer baru</b> ditambahkan · <b>' + fmt(r.ubah.length) + ' diperbarui</b> · ' + fmt(r.sama) + ' sudah sama (dilewati)' +
+          (r.tanpaCustomer.length ? '<br>' + fmt(r.tanpaCustomer.length) + ' nama belum ada di master Customer (tetap ditambahkan, ditandai "belum terhubung")' : '') + '</div>' +
+          sec('Baris tidak valid — dilewati', r.gagal, function (x) { return '<li>Baris ' + x.baris + (x.customer ? ' (' + esc(x.customer) + ')' : '') + ': ' + esc(x.alasan.replace('Tanggal mulai tidak valid.', 'tanggal mulai tidak terbaca').replace('Tanggal jatuh tempo tidak valid.', 'tanggal jatuh tempo tidak terbaca')) + '</li>'; }, true) +
+          sec('Data di aplikasi lebih baru — tidak diubah', r.lama, function (x) { return '<li>' + esc(x.customer) + ' · jatuh tempo di file ' + esc(fmtTgl(x.file)) + ', di aplikasi ' + esc(fmtTgl(x.ada)) + '</li>'; }, true) +
+          sec('Akan diperbarui', r.ubah, function (x) { return '<li><b>' + esc(x.customer) + '</b>: ' + esc(x.beda.join('; ')) + '</li>'; }, true) +
+          sec('Customer baru', r.baru, function (x) { return '<li>' + esc(x.customer) + ' · ' + esc(per(x)) + (x.diskon ? ' · ' + pkDisk(x.diskon) : '') + (x.skema ? ' · ' + esc(x.skema) : '') + (x.customer_id ? '' : ' <span class="pill warn">belum terhubung</span>') + '</li>'; }, r.baru.length <= 80) +
+          sec('Nama ganda di file — dipakai baris pertama', r.dobelFile, function (x) { return '<li>' + esc(x) + '</li>'; });
+        busy(false);
+      }).catch(function (e) { plan = null; err(e.message); busy(false); });
+    });
+    $('#pkiGo', ov).addEventListener('click', function () {
+      if (!plan || !plan.n) return;
+      if (!window.confirm('Simpan perubahan PKPS dari file ini?')) return;
+      busy(true);
+      call('applyPKPSImport', { rows: rowsOut }).then(function (r) {
+        S.cust = null; toast('Impor PKPS: ' + r.baru + ' ditambahkan, ' + r.ubah + ' diperbarui.'); ov.close(); render();
+      }).catch(function (e) { err(e.message); busy(false); });
+    });
+  }
 
   /* ============================================================
    * AR INVOICE (piutang belum terbayar)
@@ -1304,9 +1655,9 @@
     if (rows.length < 2) throw new Error('Data minimal berisi baris judul kolom dan satu baris invoice.');
     return rows.map(function (r) { return r.map(function (x) { return String(x == null ? '' : x).trim(); }); });
   }
-  function siGuess(head) {
+  function siGuess(head, cols) {
     var h = head.map(siNorm), map = {}, used = {};
-    SI_COLS.forEach(function (c) {
+    (cols || SI_COLS).forEach(function (c) {
       for (var i = 0; i < c[3].length; i++) { var k = h.indexOf(c[3][i]); if (k >= 0 && !used[k]) { map[c[0]] = k; used[k] = 1; return; } }
       for (var j = 0; j < c[3].length; j++) { if (c[3][j].length < 4) continue; for (var x = 0; x < h.length; x++) if (!used[x] && h[x].indexOf(c[3][j]) >= 0) { map[c[0]] = x; used[x] = 1; return; } }
       map[c[0]] = -1;

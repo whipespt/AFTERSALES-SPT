@@ -394,3 +394,38 @@ drop policy if exists bukti_del on storage.objects;
 create policy bukti_del on storage.objects for delete to authenticated using (bucket_id = 'bukti' and public.can_edit());
 
 -- Selesai. Langkah berikutnya: buat pengguna di Authentication -> Users, lalu atur perannya di website (menu Pengaturan -> Pengguna).
+
+-- ---------- 5. PKPS (perjanjian diskon per customer) ----------
+-- Data awal PKPS ada di supabase/pkps.sql.
+create table if not exists public.pkps (
+  id text not null default '',
+  customer_id text not null default '',
+  customer text not null default '',
+  tgl_mulai text not null default '',
+  jatuh_tempo text not null default '',
+  diskon numeric(20,2) not null default 0,
+  skema text not null default '',
+  catatan text not null default '',
+  riwayat text not null default '',
+  dibuat_oleh text not null default '',
+  dibuat text not null default '',
+  diubah_oleh text not null default '',
+  diubah text not null default '',
+  seq bigint generated always as identity,
+  primary key (id)
+);
+create unique index if not exists pkps_seq_idx on public.pkps (seq);
+
+-- Baca: semua anggota aktif. Tulis: Admin & Sales (can_edit), sama seperti data Customer.
+alter table public.pkps enable row level security;
+revoke all on table public.pkps from anon;
+revoke truncate on table public.pkps from authenticated;
+grant select, insert, update, delete on table public.pkps to authenticated;
+drop policy if exists pkps_read on public.pkps;
+create policy pkps_read on public.pkps for select to authenticated using (public.is_member());
+drop policy if exists pkps_ins on public.pkps;
+create policy pkps_ins on public.pkps for insert to authenticated with check (public.can_edit());
+drop policy if exists pkps_upd on public.pkps;
+create policy pkps_upd on public.pkps for update to authenticated using (public.can_edit()) with check (public.can_edit());
+drop policy if exists pkps_del on public.pkps;
+create policy pkps_del on public.pkps for delete to authenticated using (public.can_edit());

@@ -185,6 +185,26 @@ PIC (penanggung jawab) per grup customer. Kunci: `grup`.
 | `updated_by` | Diubah Oleh | teks |
 | `updated_at` | Diubah Pada | teks |
 
+### PKPS
+
+Perjanjian diskon / harga khusus per customer (menu PKPS). Satu baris per customer. Terhubung ke Customer lewat `customer_id`; bila kosong lewat nama. Status (Aktif / Segera habis / Perlu diperbarui / Tidak ada PKPS) **tidak disimpan**, selalu dihitung dari `jatuh_tempo` dibanding hari ini. Tab ini tidak ada di backup bila tabelnya belum dibuat di database.
+
+| field | kolom | tipe |
+|---|---|---|
+| `id` | ID | teks |
+| `customer_id` | ID Customer | teks |
+| `customer` | Nama Customer (BP Name) | teks |
+| `tgl_mulai` | Tgl Mulai PKPS | tanggal (yyyy-MM-dd), kosong = tidak ada PKPS |
+| `jatuh_tempo` | Jatuh Tempo PKPS | tanggal (yyyy-MM-dd), kosong = tidak ada PKPS |
+| `diskon` | Diskon (%) | angka, mis. `12.5` = 12,5% |
+| `skema` | Skema / Kontrak Harga | teks, mis. `KONTRAK SMART PRICE LIST` |
+| `catatan` | Catatan | teks |
+| `riwayat` | Riwayat Periode | teks, satu periode lama per baris (terbaru di atas) |
+| `dibuat_oleh` | Dibuat Oleh | teks |
+| `dibuat` | Dibuat Pada | teks |
+| `diubah_oleh` | Diubah Oleh | teks |
+| `diubah` | Diubah Pada | teks |
+
 ### Log  (2 baris pada contoh)
 
 Log aktivitas (hanya ada bila backup dibuat dengan opsi log).

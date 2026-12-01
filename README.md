@@ -36,6 +36,8 @@ BACKUP_FORMAT.md    penjelasan format file backup
 
 Skrip ini membuat tabel data, tabel `profiles` (peran pengguna), aturan **Row Level Security** (semua pengguna aktif boleh membaca, penulisan sesuai peran), dan bucket privat `bukti`.
 
+3. Untuk menu **PKPS**: jalankan juga `supabase/pkps.sql` dengan cara yang sama (sekali saja). Berkas ini membuat tabel `pkps` dan mengisi data awal dari PKPS_SPT_8.xlsx hanya bila tabelnya masih kosong. Sebelum berkas ini dijalankan, aplikasi tetap berjalan normal dan menu PKPS menampilkan petunjuk.
+
 ### 3. Atur login
 1. **Authentication → Sign In / Providers → Email**:
    - **Matikan "Allow new users to sign up"** (penting, supaya orang luar tidak bisa mendaftar sendiri).

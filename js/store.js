@@ -24,11 +24,15 @@ var Utilities = {
 };
 
 /* ---------- pemetaan tabel / kolom ---------- */
-var TABLE_ = { Quotation: 'quotation', Ringkasan: 'ringkasan', Target: 'target', Customer: 'customer', FollowUp: 'followup', AR: 'ar', ARBayar: 'ar_bayar', GrupPIC: 'grup_pic', Log: 'log_aktivitas' };
+var TABLE_ = { Quotation: 'quotation', Ringkasan: 'ringkasan', Target: 'target', Customer: 'customer', FollowUp: 'followup', AR: 'ar', ARBayar: 'ar_bayar', GrupPIC: 'grup_pic', PKPS: 'pkps', Log: 'log_aktivitas' };
 var DBCOL_ = { Log: { user: 'pengguna' } };           // 'user' kata terlarang di Postgres
 function dbCol_(name, key) { return (DBCOL_[name] && DBCOL_[name][key]) || key; }
 function pkKeys_(name) { return name === 'Target' ? ['tahun', 'bulan'] : name === 'Log' ? [] : ['id']; }
-var DATA_TABLES_ = ['Quotation', 'Ringkasan', 'Target', 'Customer', 'FollowUp', 'AR', 'ARBayar', 'GrupPIC']; // Log tidak dimuat kecuali diminta
+var DATA_TABLES_ = ['Quotation', 'Ringkasan', 'Target', 'Customer', 'FollowUp', 'AR', 'ARBayar', 'GrupPIC', 'PKPS']; // Log tidak dimuat kecuali diminta
+/* Tabel tambahan yang boleh belum dibuat di database (aplikasi tetap jalan; menunya menampilkan petunjuk). */
+var OPTIONAL_TABLES_ = { PKPS: 1 }, MISSING_TABLES_ = {};
+function tableMissing_(name) { return !!MISSING_TABLES_[name]; }
+function isMissingTableErr_(e) { return !!e && (e.code === 'PGRST205' || e.code === '42P01' || /could not find the table|does not exist|schema cache/i.test(e.message || '')); }
 var PAGE_ = 1000;
 
 /* ---------- tabel di memori + jurnal ---------- */
@@ -217,7 +221,9 @@ var Cloud = (function () {
       var q = client().from(TABLE_[name]).select('*');
       orderCols_(name).forEach(function (c) { q = q.order(c, { ascending: true }); });
       return q.range(from, from + PAGE_ - 1).then(function (r) {
+        if (r.error && OPTIONAL_TABLES_[name] && isMissingTableErr_(r.error)) { MISSING_TABLES_[name] = true; return out; }
         if (r.error) throw new Error('Gagal membaca tabel ' + name + ': ' + r.error.message);
+        if (from === 0) delete MISSING_TABLES_[name];
         var rows = r.data || [];
         rows.forEach(function (row) {
           var o = {};
