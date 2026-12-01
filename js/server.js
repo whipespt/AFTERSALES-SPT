@@ -764,10 +764,16 @@ function customers_(year) {
     var k = custKey_(q.customer), o = by[k] || (by[k] = { inv: {}, nq: 0, vq: 0, open: 0 });
     if (q.status === 'TERJUAL') {
       var d = q.tgl_jual || q.tgl_po || q.tgl;
-      if (d && d > CUST_CUTOFF) { var y = +d.slice(0, 4); o.inv[y] = (o.inv[y] || 0) + q.nilai_jual; }
+      if (d && d > CUST_CUTOFF && quotIsSale_(q)) { var y = +d.slice(0, 4); o.inv[y] = (o.inv[y] || 0) + q.nilai_jual; }
     }
     if (q.status === 'QUOTATION' || q.status === 'CARRY OVER') o.open += q.nilai_quot;
     if (q.tgl && +q.tgl.slice(0, 4) === year && q.status !== 'BATAL') { o.nq++; o.vq += q.nilai_quot; }
+  });
+  var invAR = {}; // penjualan dari invoice AR (DPP) per customer per tahun
+  arSales_().forEach(function (a) {
+    if (a.tgl <= CUST_CUTOFF) return;
+    var k = a.customer_id || 'K:' + arKey_(a.customer), o = invAR[k] || (invAR[k] = {}), y = +a.tgl.slice(0, 4);
+    o[y] = (o[y] || 0) + a.nilai_jual;
   });
   var arBy = {};
   arList_().forEach(function (r) {
@@ -781,9 +787,12 @@ function customers_(year) {
     years: years, cutoff: CUST_CUTOFF, pics: picMap_(),
     list: readAll_('Customer').map(function (c) {
       var q = by[custKey_(c.nama)] || { inv: {}, nq: 0, vq: 0, open: 0 }, inv = {};
+      var ia = invAR[c.id] || invAR['K:' + arKey_(c.nama)] || {}, late = {};
+      Object.keys(q.inv).forEach(function (y) { late[y] = (late[y] || 0) + q.inv[y]; });
+      Object.keys(ia).forEach(function (y) { late[y] = (late[y] || 0) + ia[y]; });
       years.forEach(function (y) {
-        inv[y] = y <= 2025 ? (c['inv_' + y] || 0) : y === 2026 ? (c.inv_2026 || 0) + (q.inv[2026] || 0) : // 2026 = data awal Jan-Okt + penjualan setelah 31 Okt dari Quotation
-           (q.inv[y] || 0);
+        inv[y] = y <= 2025 ? (c['inv_' + y] || 0) : y === 2026 ? (c.inv_2026 || 0) + (late[2026] || 0) : // 2026 = data awal Jan-Okt + penjualan setelah 31 Okt dari invoice AR
+           (late[y] || 0);
       });
       var cur = inv[year] || 0, prev = year > 2023 ? (inv[year - 1] || 0) : null, earlier = 0;
       years.forEach(function (y) { if (y < year) earlier += inv[y]; });
@@ -881,6 +890,27 @@ function ymOf_(s) { // tanggal rusak (mis. bulan 13 hasil ketik manual di Sheet)
 function isDeal_(r) { return r.status === 'PO' || r.status === 'TERJUAL'; }
 function salesDate_(r) { return r.tgl_jual || r.tgl_po || r.tgl; }
 
+/* ---- SUMBER PENJUALAN ----
+ * Sampai 31 Okt 2026: Data Awal (Ringkasan) + quotation berstatus Invoice (TERJUAL).
+ * Mulai 1 Nov 2026  : invoice di menu AR (kategori SPAREPART -> Parts, SERVICE -> PTS; UNIT tidak dihitung),
+ *                     nilai tanpa PPN (DPP) = nilai tagihan / 1,11. Quotation TERJUAL tidak lagi dihitung
+ *                     supaya tidak dobel; status quotation tetap dipakai untuk pipeline & konversi. */
+var SALES_AR_FROM = '2026-11-01';
+var PPN_RATE = 0.11;
+function arDpp_(n) { return r2_(num_(n) / (1 + PPN_RATE)); }
+function arSalesKat_(k) { return k === 'SPAREPART' ? 'PARTS' : k === 'SERVICE' ? 'PTS' : ''; }
+/** Invoice AR yang dihitung sebagai penjualan: [{tgl, kategori, nilai_jual (DPP), customer, customer_id}] */
+function arSales_() {
+  return readAR_().filter(function (r) { return r.tgl >= SALES_AR_FROM && arSalesKat_(r.kategori); }).map(function (r) {
+    return { tgl: r.tgl, kategori: arSalesKat_(r.kategori), nilai_jual: arDpp_(r.nilai), customer: r.customer, customer_id: r.customer_id };
+  });
+}
+/** Quotation TERJUAL hanya dihitung sebagai penjualan bila tanggal penjualannya sebelum SALES_AR_FROM. */
+function quotIsSale_(r) { return r.status === 'TERJUAL' && salesDate_(r) < SALES_AR_FROM; }
+function addSale_(S, kat, v) {
+  if (kat === 'PARTS') S.parts += v; else if (kat === 'BUNDLING') S.bundling += v; else if (kat === 'LABOUR') S.labour += v; else S.pts += v; // PTS & data lama 'SERVICE'
+}
+
 function emptyMonth_(m) {
   return {
     bulan: m, target: 0, tg: { parts: 0, bundling: 0, pts: 0, labour: 0 }, achc: { parts: null, bundling: null, pts: null, labour: null },
@@ -892,7 +922,7 @@ function emptyMonth_(m) {
 }
 
 /** Gabungkan transaksi per-customer + ringkasan bulanan menjadi 12 bulan. */
-function aggregateMonths_(year, quotes, ringkasan, targets) {
+function aggregateMonths_(year, quotes, ringkasan, targets, arSales) {
   var months = [];
   for (var i = 1; i <= 12; i++) months.push(emptyMonth_(i));
 
@@ -906,16 +936,15 @@ function aggregateMonths_(year, quotes, ringkasan, targets) {
       if (r.status === 'CARRY OVER') { M.carry.n++; M.carry.val += r.nilai_quot; }
       if (r.status === 'BATAL') { M.batal.n++; M.batal.val += r.nilai_quot; }
     }
-    if (r.status === 'TERJUAL') {
+    if (quotIsSale_(r)) {
       var s = ymOf_(salesDate_(r));
-      if (s && s.y === year) {
-        var S = months[s.m - 1].sales;
-        if (r.kategori === 'PARTS') S.parts += r.nilai_jual;
-        else if (r.kategori === 'BUNDLING') S.bundling += r.nilai_jual;
-        else if (r.kategori === 'LABOUR') S.labour += r.nilai_jual;
-        else S.pts += r.nilai_jual; // PTS & data lama 'SERVICE'
-      }
+      if (s && s.y === year) addSale_(months[s.m - 1].sales, r.kategori, r.nilai_jual);
     }
+  });
+
+  (arSales || []).forEach(function (a) { // penjualan mulai SALES_AR_FROM: dari invoice AR (DPP)
+    var s = ymOf_(a.tgl);
+    if (s && s.y === year) addSale_(months[s.m - 1].sales, a.kategori, a.nilai_jual);
   });
 
   ringkasan.forEach(function (r) {
@@ -958,7 +987,7 @@ function sumMonths_(months, from, to) {
 
 function dashboard_(year, month) {
   var quotes = readAll_('Quotation');
-  var months = aggregateMonths_(year, quotes, readAll_('Ringkasan'), readAll_('Target'));
+  var months = aggregateMonths_(year, quotes, readAll_('Ringkasan'), readAll_('Target'), arSales_());
   month = month >= 1 && month <= 12 ? month : (new Date().getMonth() + 1);
 
   // Pipeline terbuka (semua tahun): quotation yang belum PO / belum dibatalkan
@@ -1003,13 +1032,17 @@ function report_(year, month) {
       if (r.status === 'BATAL') o.batal += r.nilai_quot;
       if (r.status === 'QUOTATION') o.open += r.nilai_quot;
     }
-    if (r.status === 'TERJUAL') {
+    if (quotIsSale_(r)) {
       var s = ymOf_(salesDate_(r));
       if (s && s.y === year && s.m === month) {
         var o2 = row(r.customer);
         if (isPartsGroup_(r.kategori)) o2.sp += r.nilai_jual; else o2.ss += r.nilai_jual;
       }
     }
+  });
+  arSales_().forEach(function (a) {
+    var s = ymOf_(a.tgl);
+    if (s && s.y === year && s.m === month) { var o3 = row(a.customer); if (isPartsGroup_(a.kategori)) o3.sp += a.nilai_jual; else o3.ss += a.nilai_jual; }
   });
   var rows = Object.keys(by).sort().map(function (k) { by[k].total = by[k].sp + by[k].ss; return by[k]; });
 

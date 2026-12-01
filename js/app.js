@@ -609,7 +609,7 @@
     function syncStatus() {
       if (isNew) return;
       var st = $('#mStatus', ov).value, hints = {
-        'QUOTATION': 'Masih menunggu keputusan customer.', 'PO': 'Customer sudah PO, barang/jasa belum ditagihkan.', 'TERJUAL': 'Sudah di-invoice — nilai invoice masuk ke revenue bulan tanggal invoice.',
+        'QUOTATION': 'Masih menunggu keputusan customer.', 'PO': 'Customer sudah PO, barang/jasa belum ditagihkan.', 'TERJUAL': 'Sudah di-invoice. Mulai Nov 2026 penjualan dihitung dari menu AR Invoice — pastikan invoicenya tercatat di sana.',
         'CARRY OVER': 'Belum deal, dibawa ke bulan berikutnya (tetap dihitung sebagai pipeline).', 'BATAL': 'Dibatalkan / tidak jadi.'
       };
       $('#mPO', ov).hidden = !(st === 'PO' || st === 'TERJUAL'); $('#mJual', ov).hidden = st !== 'TERJUAL'; $('#mStHint', ov).textContent = hints[st];
@@ -813,7 +813,7 @@
       '<div class="card section-gap"><div class="card-pad" style="padding-bottom:6px"><h3>Ringkasan per grup</h3><div class="sub">Klik nama grup untuk menyaring daftar di bawah. Nilai dalam Rupiah.</div></div><div class="tbl-wrap" id="gTable"></div></div>' +
       '<div class="card section-gap"><div class="card-pad toolbar row" style="justify-content:space-between"><div class="chips">' + chips + '</div>' +
       '<div class="row"><select id="cGrup" aria-label="Filter grup">' + grupOpts + '</select><select id="cSt" aria-label="Filter status invoice"><option value="">Semua status</option>' + ST_ORDER.filter(function (s) { return L.some(function (c) { return c.status === s; }); }).map(function (s) { return '<option' + (S.cf.st === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>' + (growthBase() ? '<select id="cBase" aria-label="Bandingkan growth dengan tahun">' + S.cust.years.filter(function (v) { return v < y; }).map(function (v) { return '<option value="' + v + '"' + (v === growthBase() ? ' selected' : '') + '>Growth vs ' + v + '</option>'; }).join('') + '</select>' : '') + '<select id="cSort" aria-label="Urutkan">' + sortOpts + '</select><input type="text" id="cText" placeholder="Cari customer / grup" value="' + esc(S.cf.text) + '"></div></div><div id="cTable"></div></div>' +
-      '<div class="note section-gap"><b>Cara membaca:</b> * Invoice 2023–2025 adalah periode <b>Jan–Okt</b> (sampai ' + esc(d.cutoff) + '). Invoice 2026 = data awal Jan–Okt <b>ditambah</b> penjualan setelah tanggal itu yang otomatis masuk dari tab Quotation (status <b>Invoice</b>), sehingga angkanya terus bertambah; mulai 2027 invoice dihitung setahun penuh dari Quotation. Status membandingkan invoice ' + y + ' dengan ' + (y - 1) + ' (selisih ±5% = Stabil). Growth = ' + y + ' dibanding tahun pembanding yang dipilih di filter "Growth vs"' + (growthBase() ? ' (saat ini ' + growthBase() + ')' : '') + '.</div>';
+      '<div class="note section-gap"><b>Cara membaca:</b> * Invoice 2023–2025 adalah periode <b>Jan–Okt</b> (sampai ' + esc(d.cutoff) + '). Invoice 2026 = data awal Jan–Okt <b>ditambah</b> penjualan setelah tanggal itu yang otomatis dihitung dari menu <b>AR Invoice</b> (nilai tanpa PPN), sehingga angkanya terus bertambah; mulai 2027 invoice dihitung setahun penuh dari AR Invoice. Status membandingkan invoice ' + y + ' dengan ' + (y - 1) + ' (selisih ±5% = Stabil). Growth = ' + y + ' dibanding tahun pembanding yang dipilih di filter "Growth vs"' + (growthBase() ? ' (saat ini ' + growthBase() + ')' : '') + '.</div>';
     drawGroups();
     drawCustomerTable();
     $$('.chip').forEach(function (c) { c.addEventListener('click', function () { S.cf.akt = c.dataset.akt; drawCustomer(); }); });
@@ -910,7 +910,7 @@
       '<div><span>Rata-rata beli parts/unit (sejak 2023)</span><b>' + (c.rata_unit ? rp(c.rata_unit) : '–') + '</b></div><div><span>Status invoice ' + S.year + '</span><b>' + stCust(c.status) + '</b></div>' +
       '<div><span>Quotation ' + S.year + '</span><b>' + (c.nq ? fmt(c.nq) + ' · ' + rp(c.vq) : '–') + '</b></div><div><span>Quotation terbuka</span><b>' + (c.open ? rp(c.open) : '–') + '</b></div>' +
       '<div><span>Piutang (AR Invoice)</span><b>' + (c.piutang && c.piutang.sisa > 0 ? rp(c.piutang.sisa) + ' · ' + c.piutang.n + ' invoice' : '–') + '</b></div><div><span>Piutang terlambat</span><b>' + (c.piutang && c.piutang.telat > 0 ? rp(c.piutang.telat) + ' · terlama ' + fmt(c.piutang.maxTelat) + ' hari' : '–') + '</b></div></div>' +
-      '<h3 style="font-size:13px">Invoice per tahun</h3>' + bars + '<div class="hint muted">* Periode Jan–Okt. Invoice 2026 = data awal Jan–Okt + penjualan setelah 31 Okt dari tab Quotation.</div>' + (c.catatan ? '<div class="note">' + esc(c.catatan) + '</div>' : '');
+      '<h3 style="font-size:13px">Invoice per tahun</h3>' + bars + '<div class="hint muted">* Periode Jan–Okt. Invoice 2026 = data awal Jan–Okt + penjualan setelah 31 Okt dari AR Invoice (tanpa PPN).</div>' + (c.catatan ? '<div class="note">' + esc(c.catatan) + '</div>' : '');
     var foot = (canEdit() ? '<button class="btn" id="cdEdit" style="margin-right:auto">Ubah</button>' : '') + (c.piutang && c.piutang.n ? '<button class="btn" id="cdAr">Lihat piutang</button>' : '') + '<button class="btn primary" data-close>Tutup</button>';
     var ov = openModal({ title: c.nama, body: body, foot: foot });
     var e = $('#cdEdit', ov); if (e) e.addEventListener('click', function () { ov.close(); customerModal(c); });
@@ -929,7 +929,7 @@
       '<div class="f2"><div class="fld"><label for="cPop">Populasi mesin (unit aktif)</label><input type="text" inputmode="numeric" id="cPop" value="' + (rec.populasi || 0) + '"></div>' + rpField('cRata', 'Rata-rata beli parts per unit', rec.rata_unit, 'Opsional, angka dari data awal') + '</div>' +
       '<h3 style="font-size:13px">Invoice historis <span class="muted">(angka tahunan; koreksi bila perlu)</span></h3><div class="f2">' +
       HY.map(function (y) { return rpField('cInv' + y, 'Invoice ' + y + ' (Jan–Okt)', rec.hist['inv_' + y] || 0, ''); }).join('') + '</div>' +
-      '<div class="hint muted">Penjualan setelah 31 Okt 2026 tidak perlu diisi di sini — otomatis terhitung dari tab Quotation saat statusnya <b>Invoice</b>, selama nama customer sama persis.</div>' +
+      '<div class="hint muted">Penjualan setelah 31 Okt 2026 tidak perlu diisi di sini — otomatis terhitung dari invoice di menu <b>AR Invoice</b> (nilai tanpa PPN).</div>' +
       '<div class="fld"><label for="cCat">Catatan <span class="muted">(opsional)</span></label><textarea id="cCat" rows="2">' + esc(rec.catatan) + '</textarea></div>';
     var foot = (!isNew ? '<button class="btn danger" id="cDel" style="margin-right:auto">Hapus</button>' : '') + '<button class="btn" data-close>Batal</button><button class="btn primary" id="cSave">Simpan</button>';
     var ov = openModal({ title: isNew ? 'Customer baru' : 'Ubah customer', body: body, foot: foot, wide: true });
