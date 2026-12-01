@@ -326,8 +326,9 @@ var Cloud = (function () {
     nama = String(nama || '').trim();
     if (!nama) return Promise.reject(new Error('Nama tidak boleh kosong.'));
     if (nama.length > 60) return Promise.reject(new Error('Nama maksimal 60 karakter.'));
-    return client().from('profiles').update({ role: role, nama: nama }).eq('id', id).then(function (r) {
+    return client().from('profiles').update({ role: role, nama: nama }).eq('id', id).select('id').then(function (r) {
       if (r.error) throw new Error(/minimal harus ada satu admin/i.test(r.error.message) ? 'Minimal harus ada satu Admin. Jadikan pengguna lain Admin dulu.' : 'Gagal menyimpan: ' + r.error.message);
+      if (!r.data || !r.data.length) throw new Error('Perubahan tidak tersimpan: database menolak atau pengguna tidak ditemukan. Pastikan Anda masih Admin, lalu muat ulang halaman.'); // RLS menolak tanpa error = 0 baris
       if (id === profile.id) { profile.role = role; profile.nama = nama; }
       return true;
     });

@@ -89,7 +89,7 @@ var HANDLERS = {
   updateMesin: { admin: true, fn: function (p, u) { return updateMesin_(p, u); } },
   backupExport: { admin: true, ro: true, fn: function (p, u) { return buildBackup_(u, !!p.logAktivitas); } },
   saveGrupPIC: { admin: true, fn: function (p, u) { return saveGrupPIC_(p, u); } },
-  deleteCustomer: { admin: true, fn: function (p, u) { return deleteById_('Customer', p.id, u); } },
+  deleteCustomer: { admin: true, fn: function (p, u) { return deleteCustomer_(p, u); } },
   saveTargets: { admin: true, fn: function (p, u) { return saveTargets_(p, u); } },
   listAR: { fn: function () { return listAR_(); } },
   cekQuotAR: { admin: true, ro: true, fn: function (p) { return cekQuotAR_(p); } },
@@ -272,12 +272,49 @@ function saveCustomer_(p, user) {
       var old = all.filter(function (x) { return x.id === p.id; })[0];
       if (!old) throw new Error('Data tidak ditemukan (mungkin sudah dihapus).');
       rec.id = old.id; updateRow_('Customer', old._row, rec);
-      log_(user, 'UBAH Customer', rec.nama);
+      var nProp = old.nama !== rec.nama ? renameCustRefs_(old, rec.nama) : 0;
+      log_(user, 'UBAH Customer', old.nama !== rec.nama ? old.nama + ' → ' + rec.nama + ' (nama di ' + nProp + ' transaksi ikut diganti)' : rec.nama);
+      rec.renamed = nProp;
     } else {
       rec.id = newId_('C'); appendRow_('Customer', rec);
       log_(user, 'TAMBAH Customer', rec.nama);
     }
     return rec;
+  });
+}
+
+/** Saat nama customer diganti: samakan nama di Quotation (terhubung lewat nama), Follow Up, dan AR (terhubung lewat ID)
+ *  supaya riwayat tetap tersambung dan quotation berikutnya tidak membuat customer ganda. Hanya kolom "customer" yang diubah. */
+function renameCustRefs_(old, baru) {
+  var k = custKey_(old.nama), n = 0;
+  function upd(tab, match) {
+    readAll_(tab).forEach(function (row) {
+      if (!match(row) || row.customer === baru) return;
+      var r = {}; Object.keys(row).forEach(function (x) { r[x] = row[x]; }); r.customer = baru;
+      updateRow_(tab, row._row, r); n++;
+    });
+  }
+  upd('Quotation', function (q) { return custKey_(q.customer) === k; });
+  upd('FollowUp', function (f) { return f.customer_id === old.id; });
+  upd('AR', function (a) { return a.customer_id === old.id; });
+  return n;
+}
+
+/** Customer hanya boleh dihapus bila tidak punya transaksi; kalau punya, datanya akan kehilangan induk. */
+function deleteCustomer_(p, user) {
+  return withLock_(function () {
+    var c = readAll_('Customer').filter(function (x) { return x.id === p.id; })[0];
+    if (!c) throw new Error('Data tidak ditemukan (mungkin sudah dihapus).');
+    var k = custKey_(c.nama);
+    var nQ = readAll_('Quotation').filter(function (q) { return custKey_(q.customer) === k; }).length;
+    var nF = readAll_('FollowUp').filter(function (f) { return f.customer_id === c.id; }).length;
+    var nA = readAR_().filter(function (a) { return a.customer_id === c.id; }).length;
+    if (nQ || nF || nA) {
+      var ada = [];
+      if (nQ) ada.push(nQ + ' quotation'); if (nA) ada.push(nA + ' invoice AR'); if (nF) ada.push(nF + ' follow up');
+      throw new Error('Customer "' + c.nama + '" tidak bisa dihapus karena masih punya ' + ada.join(', ') + '. Ubah aktivitasnya menjadi "Tidak Aktif" bila customer ini sudah tidak dipakai.');
+    }
+    return deleteById_('Customer', c.id, user);
   });
 }
 

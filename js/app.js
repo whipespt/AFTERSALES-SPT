@@ -938,13 +938,13 @@
       var p = { id: rec.id, nama: $('#cNama', ov).value, grup: $('#cGrupI', ov).value, aktivitas: $('#cAkt', ov).value, populasi: parseRp($('#cPop', ov).value), rata_unit: parseRp($('#cRata', ov).value), catatan: $('#cCat', ov).value };
       HY.forEach(function (y) { p['inv_' + y] = parseRp($('#cInv' + y, ov).value); });
       $$('.modal-foot .btn', ov).forEach(function (b) { b.disabled = true; });
-      call('saveCustomer', p).then(function () { toast('Customer disimpan.'); ov.close(); render(); }).catch(function (e) {
+      call('saveCustomer', p).then(function (r) { if (r && r.renamed) { S.quotes = []; S.fu = null; S.ar = null; } S.cust = null; toast(r && r.renamed ? 'Customer disimpan. Nama di ' + r.renamed + ' transaksi ikut diganti.' : 'Customer disimpan.'); ov.close(); render(); }).catch(function (e) {
         $('#mErr', ov).innerHTML = '<div class="err">' + esc(e.message) + '</div>'; $$('.modal-foot .btn', ov).forEach(function (b) { b.disabled = false; });
       });
     });
     var del = $('#cDel', ov);
     if (del) del.addEventListener('click', function () {
-      if (!window.confirm('Hapus customer ' + rec.nama + '?\nQuotation yang sudah ada tidak ikut terhapus. Tindakan ini tidak dapat dibatalkan.')) return;
+      if (!window.confirm('Hapus customer ' + rec.nama + '?\nCustomer yang masih punya quotation, invoice AR, atau follow up tidak dapat dihapus. Tindakan ini tidak dapat dibatalkan.')) return;
       call('deleteCustomer', { id: rec.id }).then(function () { toast('Customer dihapus.'); ov.close(); render(); }).catch(function (e) { toast(e.message, true); });
     });
     setTimeout(function () { $('#cNama', ov).focus(); }, 30);
