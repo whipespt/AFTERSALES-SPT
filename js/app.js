@@ -1025,7 +1025,7 @@
     var katOpts = '<option value="">Semua kategori</option>' + S.ar.kategori.map(function (k) { return '<option value="' + k + '"' + (f.kat === k ? ' selected' : '') + '>' + AR_KAT_LABEL[k] + '</option>'; }).join('');
     var custChip = f.cust ? '<button class="chip" id="arClearCust" aria-pressed="true" title="Klik untuk menampilkan semua customer">Customer: ' + esc((S.ar.list.filter(function (r) { return r.customer_id === f.cust; })[0] || {}).customer || '—') + ' ✕</button>' : '';
     $('#view').innerHTML = '<div class="page-head"><div><h2>AR Invoice — piutang belum terbayar</h2><p>' + (asOf ? 'Data awal dari laporan AR per <b>' + fmtTgl(asOf) + '</b>. ' : '') + 'Umur keterlambatan dihitung otomatis dari tanggal jatuh tempo (acuan hari ini ' + fmtTgl(arToday()) + ').' + (admin ? '' : ' (hanya lihat)') + '</p></div>' +
-      (admin ? '<div class="row"><button class="btn" id="btnArImp">Perbarui dari laporan AR</button><button class="btn primary" id="btnArNew">+ Invoice baru</button></div>' : '') + '</div>' + kpis +
+      (admin ? '<div class="row"><button class="btn" id="btnSalesImp" title="Tambahkan invoice penjualan dari daftar A/R Invoice SAP (Excel / CSV)">Impor invoice (SAP)</button><button class="btn" id="btnArImp">Perbarui dari laporan AR</button><button class="btn primary" id="btnArNew">+ Invoice baru</button></div>' : '') + '</div>' + kpis +
       '<div class="card section-gap"><div class="card-pad"><h3>Umur piutang (aging)</h3><div class="sub">Nilai sisa tagihan menurut keterlambatan dari tanggal jatuh tempo.</div>' + bars + '</div></div>' +
       '<div class="card section-gap"><div class="card-pad" style="padding-bottom:6px"><h3>Ringkasan per customer</h3><div class="sub">Hanya invoice yang belum lunas. Klik nama customer untuk menyaring daftar invoice di bawah.</div></div><div class="tbl-wrap" id="arCust"></div></div>' +
       '<div class="card section-gap"><div class="card-pad toolbar row" style="justify-content:space-between"><div class="chips">' + chips + custChip + '</div>' +
@@ -1039,6 +1039,7 @@
     var cc = $('#arClearCust'); if (cc) cc.addEventListener('click', function () { S.af.cust = ''; drawAR(); });
     var nb = $('#btnArNew'); if (nb) nb.addEventListener('click', function () { arModal(null); });
     var ib = $('#btnArImp'); if (ib) ib.addEventListener('click', arImportModal);
+    var sb = $('#btnSalesImp'); if (sb) sb.addEventListener('click', salesImportModal);
   }
 
   function drawArCust() {
@@ -1185,7 +1186,7 @@
       '<div class="f2"><div class="fld"><label for="aTgl">Tanggal invoice</label><input type="date" id="aTgl" value="' + esc(rec.tgl) + '"></div>' +
       '<div class="fld"><label for="aJt">Jatuh tempo <span class="muted">(kosong = +30 hari)</span></label><input type="date" id="aJt" value="' + esc(rec.jatuh_tempo) + '"></div></div>' +
       '<div class="f2"><div class="fld"><label for="aKat">Kategori</label><select id="aKat">' + S.ar.kategori.map(function (k) { return '<option value="' + k + '"' + (rec.kategori === k ? ' selected' : '') + '>' + AR_KAT_LABEL[k] + '</option>'; }).join('') + '</select></div>' +
-      rpField('aNilai', 'Nilai tagihan', rec.nilai, isNew ? '' : 'Sudah dibayar ' + rp(rec.bayar || 0)) + '</div>' +
+      rpField('aNilai', 'Nilai tagihan (termasuk PPN)', rec.nilai, isNew ? '' : 'Sudah dibayar ' + rp(rec.bayar || 0)) + '</div>' +
       '<div class="f2"><div class="fld"><label for="aTarget">Target bayar <span class="muted">(opsional)</span></label><input type="date" id="aTarget" value="' + esc(rec.target_bayar || '') + '"></div>' +
       '<div class="fld"><label for="aCab">Cabang</label><input type="text" id="aCab" value="' + esc(rec.cabang || 'SPT') + '" autocomplete="off"></div></div>' +
       '<div class="fld"><label for="aKet">Keterangan <span class="muted">(opsional)</span></label><textarea id="aKet" rows="2">' + esc(rec.keterangan || '') + '</textarea></div>';
@@ -1282,6 +1283,132 @@
       call('importAR', { asof: $('#iTgl', ov).value, rows: rows }).then(function (r) {
         toast('Laporan AR diterapkan: ' + r.n_baru + ' baru, ' + r.n_ubah + ' berubah, ' + r.n_lunas + ' lunas.'); ov.close(); render();
       }).catch(function (e) { $('#mErr', ov).innerHTML = '<div class="err">' + esc(e.message) + '</div>'; busy(false); });
+    });
+  }
+
+  /* ---------- impor invoice penjualan (daftar A/R Invoice SAP: tempel dari Excel atau file CSV) ---------- */
+  var SI_COLS = [
+    ['doc', 'No. invoice', true, ['documentno', 'docno', 'docnum', 'noinvoice', 'invoiceno', 'invoice', 'nomorinvoice', 'noinv']],
+    ['tgl', 'Tanggal invoice', true, ['postingdate', 'docdate', 'documentdate', 'tglinvoice', 'tanggalinvoice', 'tanggal', 'date', 'tgl']],
+    ['cust', 'Nama customer', true, ['bpname', 'customername', 'cardname', 'namacustomer', 'customer', 'namabp', 'nama']],
+    ['nilai', 'Nilai / Total', true, ['total', 'doctotal', 'documenttotal', 'totaldocument', 'grandtotal', 'nilai', 'nilaitagihan', 'value', 'amount', 'totalidr']],
+    ['po', 'No. PO customer', false, ['customerrefno', 'bprefno', 'numatcard', 'nopocustomer', 'nopo', 'pocustomer', 'refno', 'po', 'customerpo']],
+    ['type', 'Sales type / kategori', false, ['salestype', 'tipe', 'type', 'kategori', 'salesdivision', 'ar']],
+    ['due', 'Jatuh tempo', false, ['duedate', 'jatuhtempo', 'tgljatuhtempo']],
+    ['ket', 'Keterangan', false, ['remarks', 'keterangan', 'catatan']],
+    ['jenis', 'Jenis dokumen', false, ['document', 'doctype', 'jenisdokumen']]
+  ];
+  function siNorm(h) { return String(h == null ? '' : h).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function siGrid(text) { // tempelan Excel (tab) atau CSV (; atau ,)
+    var rows = parseCsv_(text);
+    if (rows.length < 2) throw new Error('Data minimal berisi baris judul kolom dan satu baris invoice.');
+    return rows.map(function (r) { return r.map(function (x) { return String(x == null ? '' : x).trim(); }); });
+  }
+  function siGuess(head) {
+    var h = head.map(siNorm), map = {}, used = {};
+    SI_COLS.forEach(function (c) {
+      for (var i = 0; i < c[3].length; i++) { var k = h.indexOf(c[3][i]); if (k >= 0 && !used[k]) { map[c[0]] = k; used[k] = 1; return; } }
+      for (var j = 0; j < c[3].length; j++) { if (c[3][j].length < 4) continue; for (var x = 0; x < h.length; x++) if (!used[x] && h[x].indexOf(c[3][j]) >= 0) { map[c[0]] = x; used[x] = 1; return; } }
+      map[c[0]] = -1;
+    });
+    return map;
+  }
+  function siDate(s) {
+    s = String(s || '').trim();
+    if (/^\d{5}(\.\d+)?$/.test(s)) { var d = new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 86400000); return d.toISOString().slice(0, 10); } // nomor seri tanggal Excel
+    var v = parseDateAny(s), mm;
+    if (!v && (mm = /^(\d{1,2})[\s.\/-]+([A-Za-z]{3,})[\s.\/-]+(\d{4}|\d{2})(?!\d)/.exec(s))) { // 30 Nov 2026 / 30-Des-26
+      var bl = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6, jul: 7, aug: 8, agu: 8, agt: 8, sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, des: 12 }[mm[2].slice(0, 3).toLowerCase()];
+      if (bl) v = parseDateAny(mm[1] + '.' + bl + '.' + mm[3]);
+    }
+    if (!v) { var m = /^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{2}|\d{4})\s/.exec(s + ' '); if (m) v = parseDateAny(m[1] + '.' + m[2] + '.' + m[3]); }
+    return v;
+  }
+  function siKat(t, def) {
+    t = String(t || '').toUpperCase();
+    if (/UNIT|MESIN|MACHINE/.test(t)) return 'UNIT';
+    if (/SERVICE|JASA|LABOU?R|PTS/.test(t)) return 'SERVICE';
+    if (/PART|SPARE/.test(t)) return 'SPAREPART';
+    return def;
+  }
+  function siRows(grid, map, opt) {
+    var out = [], skipped = 0;
+    grid.slice(1).forEach(function (r) {
+      var g = function (k) { var i = map[k]; return i == null || i < 0 || i >= r.length ? '' : r[i]; };
+      if (!g('doc') && !g('cust') && !g('nilai')) return;
+      if (/credit|memo|retur|cancel/i.test(g('jenis'))) { skipped++; return; } // nota kredit / batal tidak diimpor
+      var v = parseNumId(g('nilai'));
+      out.push({ doc_no: g('doc'), tgl: siDate(g('tgl')), customer: g('cust'), nilai: Math.round((opt.ppn ? v : v * 1.11) * 100) / 100,
+        no_ref: g('po'), kategori: siKat(g('type'), opt.kat), jatuh_tempo: siDate(g('due')), keterangan: g('ket') });
+    });
+    return { rows: out, skipped: skipped };
+  }
+  function salesImportModal() {
+    var body = '<div id="mErr"></div><div class="note"><b>Untuk apa:</b> menambahkan invoice penjualan yang belum tercatat di menu AR, dari daftar <b>A/R Invoice</b> SAP (yang sudah diposting, bukan draft). ' +
+      'Invoice yang nomornya sudah ada <b>tidak diubah</b>. Invoice yang kemungkinan sudah pernah diinput dengan nomor lain (customer &amp; nilai sama, tanggal berdekatan) <b>tidak diimpor</b> dan ditampilkan untuk dicek.</div>' +
+      '<div class="fld"><label for="siTxt">Tempel dari Excel <span class="muted">(blok tabel termasuk baris judul → salin → tempel)</span></label><textarea id="siTxt" rows="6" style="font-family:monospace;font-size:12px;white-space:pre" placeholder="Document No.&#9;Posting Date&#9;BP Name&#9;Customer Ref. No.&#9;Total&#9;Sales Type"></textarea></div>' +
+      '<div class="fld"><label for="siFile">atau pilih file CSV</label><input type="file" id="siFile" accept=".csv,.txt,text/csv,text/plain"><div class="hint muted">File Excel (.xlsx): buka di Excel lalu salin–tempel, atau simpan sebagai CSV.</div></div>' +
+      '<div class="f2"><div class="fld"><label for="siPpn">Kolom nilai</label><select id="siPpn"><option value="1">Sudah termasuk PPN (Total di SAP)</option><option value="0">Belum termasuk PPN (DPP) — otomatis ditambah 11%</option></select></div>' +
+      '<div class="fld"><label for="siKat">Kategori bila kolom tipe kosong / tidak dikenali</label><select id="siKat">' + S.ar.kategori.map(function (k) { return '<option value="' + k + '"' + (k === 'SPAREPART' ? ' selected' : '') + '>' + AR_KAT_LABEL[k] + '</option>'; }).join('') + '</select></div></div>' +
+      '<div id="siMap"></div><div id="siPrev"></div>';
+    var ov = openModal({ title: 'Impor invoice penjualan (SAP)', body: body, foot: '<button class="btn" data-close>Batal</button><button class="btn" id="siCheck">Periksa dulu</button><button class="btn primary" id="siGo" disabled>Simpan invoice baru</button>', wide: true });
+    var grid = null, map = null, rows = null;
+    function err(m) { $('#mErr', ov).innerHTML = m ? '<div class="err">' + esc(m) + '</div>' : ''; }
+    function reset() { rows = null; $('#siGo', ov).disabled = true; $('#siPrev', ov).innerHTML = ''; }
+    function busy(b) { $$('.modal-foot .btn', ov).forEach(function (x) { x.disabled = b; }); if (!b) $('#siGo', ov).disabled = !(rows && rows.nBaru); }
+    function drawMap() {
+      var head = grid[0];
+      $('#siMap', ov).innerHTML = '<h3 style="font-size:13px;margin-top:6px">Kolom yang dipakai <span class="muted">(' + fmt(grid.length - 1) + ' baris terbaca — ubah bila tebakan kolom salah)</span></h3><div class="grid g4">' +
+        SI_COLS.map(function (c) {
+          return '<div class="fld"><label>' + esc(c[1]) + (c[2] ? ' <span class="req">*</span>' : '') + '</label><select data-si="' + c[0] + '"><option value="-1">— tidak ada —</option>' +
+            head.map(function (h, i) { return '<option value="' + i + '"' + (map[c[0]] === i ? ' selected' : '') + '>' + esc(h || 'Kolom ' + (i + 1)) + '</option>'; }).join('') + '</select></div>';
+        }).join('') + '</div>';
+      $$('[data-si]', ov).forEach(function (sel) { sel.addEventListener('change', function () { map[sel.dataset.si] = +sel.value; reset(); }); });
+    }
+    function load(text) {
+      err(''); reset(); $('#siMap', ov).innerHTML = '';
+      try { grid = siGrid(text); } catch (e) { grid = null; return err(e.message); }
+      map = siGuess(grid[0]); drawMap();
+    }
+    $('#siTxt', ov).addEventListener('input', function () { var t = this.value; if (t.trim()) load(t); else { grid = null; $('#siMap', ov).innerHTML = ''; reset(); } });
+    $('#siFile', ov).addEventListener('change', function () {
+      var f = this.files && this.files[0]; if (!f) return;
+      if (f.size > 5 * 1024 * 1024) return err('File terlalu besar (maksimal 5 MB).');
+      var fr = new FileReader(); fr.onerror = function () { err('File tidak dapat dibaca.'); };
+      fr.onload = function () { $('#siTxt', ov).value = ''; load(String(fr.result)); }; fr.readAsText(f);
+    });
+    ['siPpn', 'siKat'].forEach(function (id) { $('#' + id, ov).addEventListener('change', reset); });
+    function li(arr, f, max) { max = max || 60; return '<ul style="margin:4px 0 0 18px;padding:0">' + arr.slice(0, max).map(f).join('') + '</ul>' + (arr.length > max ? '<div class="muted">…dan ' + (arr.length - max) + ' lainnya</div>' : ''); }
+    function sec(title, arr, f, cls) { return arr.length ? '<details' + (cls ? ' open' : '') + ' style="margin-top:8px"><summary><b>' + title + ' (' + fmt(arr.length) + ')</b></summary>' + li(arr, f) + '</details>' : ''; }
+    $('#siCheck', ov).addEventListener('click', function () {
+      err(''); if (!grid) return err('Tempel data atau pilih file CSV terlebih dahulu.');
+      var miss = SI_COLS.filter(function (c) { return c[2] && !(map[c[0]] >= 0); }).map(function (c) { return c[1]; });
+      if (miss.length) return err('Pilih kolom untuk: ' + miss.join(', ') + '.' + (miss.indexOf('Nama customer') >= 0 ? ' Daftar dari SAP perlu kolom BP Name (nama customer), bukan hanya BP Code.' : ''));
+      var res = siRows(grid, map, { ppn: $('#siPpn', ov).value === '1', kat: $('#siKat', ov).value });
+      if (!res.rows.length) return err('Tidak ada baris invoice yang terbaca.');
+      busy(true);
+      call('previewSalesImport', { rows: res.rows }).then(function (r) {
+        rows = { list: res.rows, nBaru: r.baru.length };
+        $('#siPrev', ov).innerHTML = '<div class="note" style="margin-top:10px"><b>Hasil pemeriksaan</b> — ' + fmt(r.n) + ' baris' + (res.skipped ? ' (+' + res.skipped + ' nota kredit/batal diabaikan)' : '') + '<br>' +
+          '<b>' + fmt(r.baru.length) + ' invoice baru</b> akan ditambahkan: ' + rp(r.totalBaru) + ' termasuk PPN · <b>penjualan bertambah ' + rp(r.dppBaru) + '</b> (tanpa PPN, Sparepart + Service)<br>' +
+          fmt(r.sama) + ' sudah ada (dilewati)' + (r.customerBaru.length ? '<br>Customer baru akan ditambahkan: ' + esc(r.customerBaru.join(', ')) : '') + '</div>' +
+          sec('⚠️ Kemungkinan sudah diinput dengan nomor lain — TIDAK diimpor, cek manual', r.mirip, function (x) { return '<li>' + esc(x.doc_no) + ' · ' + esc(fmtTgl(x.tgl)) + ' · ' + esc(x.customer) + ' · ' + rp(x.nilai) + ' <span class="muted">≈ sudah ada sebagai ' + esc(x.adaDoc) + ' (' + esc(fmtTgl(x.adaTgl)) + '). Bila memang invoice yang sama, perbaiki nomor &amp; tanggalnya di menu AR.</span></li>'; }, true) +
+          sec('⚠️ Nomor sudah dipakai invoice customer lain — TIDAK diimpor', r.bentrok, function (x) { return '<li>' + esc(x.doc_no) + ' · di file: ' + esc(x.customer) + ' · di aplikasi: ' + esc(x.ada) + '</li>'; }, true) +
+          sec('Sudah ada tetapi nilai / tanggal berbeda — tidak diubah', r.beda, function (x) { return '<li>' + esc(x.doc_no) + ' · ' + esc(x.customer) + ' · file ' + rp(x.nilai) + ' ' + esc(fmtTgl(x.tgl)) + ' · aplikasi ' + rp(x.nilaiAda) + ' ' + esc(fmtTgl(x.tglAda)) + '</li>'; }, true) +
+          sec('Baris tidak valid — dilewati', r.gagal, function (x) { return '<li>Baris ' + x.baris + (x.doc_no ? ' (' + esc(x.doc_no) + ')' : '') + ': ' + esc(x.alasan) + '</li>'; }, true) +
+          sec('Nomor invoice ganda di file — dipakai yang pertama', r.dobelFile, function (x) { return '<li>' + esc(x) + '</li>'; }) +
+          sec('Invoice baru', r.baru, function (x) { return '<li>' + esc(x.doc_no) + ' · ' + esc(fmtTgl(x.tgl)) + ' · ' + esc(x.customer) + ' · ' + esc(AR_KAT_LABEL[x.kategori] || x.kategori) + ' · ' + rp(x.nilai) + (x.no_ref ? ' · PO ' + esc(x.no_ref) : '') + '</li>'; }, r.baru.length <= 60);
+        busy(false);
+      }).catch(function (e) { rows = null; err(e.message); busy(false); });
+    });
+    $('#siGo', ov).addEventListener('click', function () {
+      if (!rows || !rows.nBaru) return;
+      if (!window.confirm('Tambahkan ' + rows.nBaru + ' invoice baru ke menu AR?')) return;
+      busy(true);
+      call('applySalesImport', { rows: rows.list }).then(function (r) {
+        S.cust = null; S.quotes = [];
+        toast(r.baru + ' invoice ditambahkan (penjualan +' + rp(r.dppBaru) + ' tanpa PPN)' + (r.quotation ? ', ' + r.quotation + ' quotation PO menjadi Invoice' : '') + '.'); ov.close(); render();
+      }).catch(function (e) { err(e.message); busy(false); });
     });
   }
 

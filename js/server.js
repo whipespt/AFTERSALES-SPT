@@ -703,6 +703,75 @@ function applyARReport_(rows, asOf, user, dry) {
   });
 }
 
+/* ============================================================
+ * IMPOR INVOICE PENJUALAN (daftar A/R Invoice dari SAP, ditempel dari Excel / CSV)
+ * Hanya MENAMBAH invoice baru ke menu AR. Invoice yang nomornya sudah ada TIDAK diubah.
+ * Pengaman dobel: invoice yang customer + nilainya sama dengan invoice yang sudah ada (tanggal berdekatan,
+ * nomor berbeda — mis. dulu diinput memakai nomor DO) tidak diimpor dan ditampilkan untuk dicek manual.
+ * rows: [{doc_no, tgl, customer, nilai (TERMASUK PPN), no_ref, kategori, jatuh_tempo, keterangan}]
+ * ============================================================ */
+var SALES_IMPORT_MAX = 2000;
+function planSalesImport_(rows) {
+  if (!Array.isArray(rows) || !rows.length) throw new Error('Tidak ada baris invoice.');
+  if (rows.length > SALES_IMPORT_MAX) throw new Error('Maksimal ' + SALES_IMPORT_MAX + ' baris sekali impor.');
+  var existing = readAR_(), byDoc = {}, P = { baru: [], sama: [], beda: [], bentrok: [], mirip: [], gagal: [], dobelFile: [] }, seen = {};
+  existing.forEach(function (r) { byDoc[String(r.doc_no).trim()] = r; });
+  rows.forEach(function (r, i) {
+    var o = {
+      baris: i + 1, doc_no: String(r.doc_no || '').trim(), tgl: String(r.tgl || ''), customer: String(r.customer || '').replace(/\s+/g, ' ').trim(),
+      nilai: r2_(num_(r.nilai)), no_ref: String(r.no_ref || '').trim(), kategori: String(r.kategori || 'SPAREPART').toUpperCase(),
+      jatuh_tempo: String(r.jatuh_tempo || ''), keterangan: String(r.keterangan || '').trim().slice(0, 300)
+    };
+    var why = !o.doc_no ? 'No. invoice kosong' : !validDate_(o.tgl) ? 'tanggal tidak terbaca' : !o.customer ? 'nama customer kosong' : !(o.nilai > 0) ? 'nilai harus lebih dari 0' :
+      AR_KAT.indexOf(o.kategori) < 0 ? 'kategori harus UNIT / SPAREPART / SERVICE' : o.doc_no.length > 60 || o.customer.length > 200 ? 'isi kolom terlalu panjang' : '';
+    if (!why && o.jatuh_tempo && (!validDate_(o.jatuh_tempo) || o.jatuh_tempo < o.tgl)) o.jatuh_tempo = '';
+    if (why) { P.gagal.push({ baris: o.baris, doc_no: o.doc_no, alasan: why }); return; }
+    if (!o.jatuh_tempo) o.jatuh_tempo = addDays_(o.tgl, 30);
+    if (seen[o.doc_no]) { P.dobelFile.push(o.doc_no); return; } seen[o.doc_no] = 1;
+    var ex = byDoc[o.doc_no];
+    if (ex) {
+      if (arKey_(ex.customer) !== arKey_(o.customer)) P.bentrok.push({ doc_no: o.doc_no, customer: o.customer, ada: ex.customer, nilai: o.nilai });
+      else if (Math.abs(ex.nilai - o.nilai) > 1 || ex.tgl !== o.tgl) P.beda.push({ doc_no: o.doc_no, customer: ex.customer, nilai: o.nilai, nilaiAda: ex.nilai, tgl: o.tgl, tglAda: ex.tgl });
+      else P.sama.push(o.doc_no);
+      return;
+    }
+    var mir = existing.filter(function (x) { return arKey_(x.customer) === arKey_(o.customer) && Math.abs(x.nilai - o.nilai) <= 1 && Math.abs(dayNum_(x.tgl) - dayNum_(o.tgl)) <= 15; })[0];
+    if (mir) { P.mirip.push({ doc_no: o.doc_no, customer: o.customer, nilai: o.nilai, tgl: o.tgl, adaDoc: mir.doc_no, adaTgl: mir.tgl }); return; }
+    P.baru.push(o);
+  });
+  P.totalBaru = r2_(P.baru.reduce(function (a, o) { return a + o.nilai; }, 0));
+  P.dppBaru = r2_(P.baru.reduce(function (a, o) { return a + (arSalesKat_(o.kategori) ? arDpp_(o.nilai) : 0); }, 0));
+  return P;
+}
+function previewSalesImport_(p) {
+  var P = planSalesImport_(p.rows), custs = readAll_('Customer'), baruCust = {};
+  P.baru.forEach(function (o) { if (!arFindCustomer_(o.customer, custs)) baruCust[arKey_(o.customer)] = o.customer; });
+  return {
+    n: p.rows.length, baru: P.baru.map(function (o) { return { doc_no: o.doc_no, tgl: o.tgl, customer: o.customer, nilai: o.nilai, kategori: o.kategori, no_ref: o.no_ref }; }),
+    totalBaru: P.totalBaru, dppBaru: P.dppBaru, sama: P.sama.length, beda: P.beda, bentrok: P.bentrok, mirip: P.mirip, gagal: P.gagal, dobelFile: P.dobelFile,
+    customerBaru: Object.keys(baruCust).map(function (k) { return baruCust[k]; })
+  };
+}
+function applySalesImport_(p, user) {
+  return withLock_(function () {
+    var P = planSalesImport_(p.rows), custs = readAll_('Customer'), newC = [], src = 'IMPOR INVOICE ' + today_(), pos = {}, nQuot = 0;
+    P.baru.forEach(function (o) {
+      var c = arFindCustomer_(o.customer, custs.concat(newC));
+      if (!c) { c = newCustomerFromAR_(o.customer, '', user); newC.push(c); appendRow_('Customer', c); log_(user, 'TAMBAH Customer', c.nama + ' (otomatis dari impor invoice)'); }
+      appendRow_('AR', { id: newId_('A'), doc_no: o.doc_no, customer_id: c.id, customer: c.nama, tgl: o.tgl, jatuh_tempo: o.jatuh_tempo, no_ref: o.no_ref, kategori: o.kategori, cabang: 'SPT',
+        nilai: o.nilai, bayar: 0, target_bayar: '', target_ket: '', keterangan: o.keterangan, sumber: src, dibuat_oleh: user.email, dibuat: now_(), diubah_oleh: '', diubah: '' });
+      if (o.no_ref) pos[poKey_(o.no_ref) + '|' + arKey_(c.nama)] = { no: o.no_ref, cust: c.nama };
+    });
+    Object.keys(pos).forEach(function (k) { // quotation PO dengan No. PO yang sama otomatis menjadi Invoice (tidak membuat quotation baru)
+      try { if (syncQuotFromAR_(pos[k].no, pos[k].cust, user)) nQuot++; } catch (e) { }
+    });
+    log_(user, 'IMPOR Invoice', 'baru ' + P.baru.length + ' (' + P.totalBaru + '), sudah ada ' + P.sama.length + ', beda ' + P.beda.length + ', bentrok ' + P.bentrok.length + ', mirip ' + P.mirip.length + ', gagal ' + P.gagal.length);
+    return { baru: P.baru.length, totalBaru: P.totalBaru, dppBaru: P.dppBaru, customerBaru: newC.length, quotation: nQuot, dilewati: P.sama.length + P.beda.length + P.bentrok.length + P.mirip.length + P.gagal.length + P.dobelFile.length };
+  });
+}
+HANDLERS.previewSalesImport = { admin: true, ro: true, fn: function (p) { return previewSalesImport_(p); } };
+HANDLERS.applySalesImport = { admin: true, fn: function (p, u) { return applySalesImport_(p, u); } };
+
 /** Daftar customer + invoice per tahun + status/growth terhitung untuk tahun terpilih.
  *  Angka historis 2023-2026 adalah periode Jan-Okt (sama-sama s.d. 31 Okt) agar bisa dibandingkan apple-to-apple.
  *  Penjualan Terjual setelah 31 Okt 2026 dipisah sebagai "late" (Nov-Des 2026): tidak mengubah perbandingan Jan-Okt,
